@@ -69,11 +69,21 @@ func activateDCOM(
 	ctx context.Context,
 	cfg ServerConfig,
 	iid *dcom.IID,
+) (*dcomConn, error) {
+	return activateWithDial(ctx, cfg, iid, dcerpc.Dial)
+}
+
+func activateWithDial(
+	ctx context.Context,
+	cfg ServerConfig,
+	iid *dcom.IID,
+	dial func(context.Context, string, ...dcerpc.Option) (dcerpc.Conn, error),
 ) (_ *dcomConn, retErr error) {
 	clsID, err := parseGUID(cfg.CLSID)
 	if err != nil {
 		return nil, fmt.Errorf("dcom: invalid CLSID: %w", err)
 	}
+	setupCtx := ctx
 	rpcCtx, rpcCancel := context.WithCancel(context.WithoutCancel(ctx))
 	stopInit := context.AfterFunc(ctx, rpcCancel)
 	initialized := false
@@ -92,13 +102,13 @@ func activateDCOM(
 		gssapi.WithMechanismFactory(ssp.NTLM),
 	)
 
-	epmConn, err := dcerpc.Dial(ctx, cfg.Host,
+	epmConn, err := dial(ctx, cfg.Host,
 		dcerpc.WithEndpoint("ncacn_ip_tcp:[135]"),
 		dcerpc.WithSeal(),
 		dcerpc.WithTargetName(cfg.Host),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("dcom: dial epm %s: %w", cfg.Host, err)
+		return nil, fmt.Errorf("dcom: dial epm %s: %w", cfg.Host, setupContextError(setupCtx, err))
 	}
 
 	epmClosed := false
@@ -113,7 +123,7 @@ func activateDCOM(
 		dcerpc.WithTargetName(cfg.Host),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("dcom: bind activation: %w", err)
+		return nil, fmt.Errorf("dcom: bind activation: %w", setupContextError(setupCtx, err))
 	}
 
 	req := &iact.RemoteActivationRequest{
@@ -131,7 +141,7 @@ func activateDCOM(
 
 	resp, err := actCli.RemoteActivation(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("dcom: remote activation: %w", err)
+		return nil, fmt.Errorf("dcom: remote activation: %w", setupContextError(setupCtx, err))
 	}
 	if resp.HResult != 0 {
 		return nil, hresultError("RemoteActivation", "", resp.HResult)
@@ -156,13 +166,18 @@ func activateDCOM(
 	if err != nil {
 		return nil, fmt.Errorf("dcom: activation endpoint: %w", err)
 	}
-	serverConn, err := dcerpc.Dial(ctx, cfg.Host,
+	serverConn, err := dial(ctx, cfg.Host,
 		dcerpc.WithEndpoint("ncacn_ip_tcp:["+dcomPort+"]"),
 		dcerpc.WithTargetName(cfg.Host),
 		dcerpc.WithMechanism(ssp.NTLM),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("dcom: dial server conn %s port %s: %w", cfg.Host, dcomPort, err)
+		return nil, fmt.Errorf(
+			"dcom: dial server conn %s port %s: %w",
+			cfg.Host,
+			dcomPort,
+			setupContextError(setupCtx, err),
+		)
 	}
 
 	opcSrvUUID := &dcerpc.SyntaxID{
@@ -177,7 +192,7 @@ func activateDCOM(
 	)
 	if err != nil {
 		return nil, errors.Join(
-			fmt.Errorf("dcom: bind activated interface: %w", err),
+			fmt.Errorf("dcom: bind activated interface: %w", setupContextError(setupCtx, err)),
 			closeRPC(serverConn),
 		)
 	}

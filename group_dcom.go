@@ -149,6 +149,7 @@ func (c *dcomConn) openPersistentGroup(
 	created := false
 	defer func() {
 		if retErr != nil {
+			retErr = setupContextError(ctx, retErr)
 			cleanup, cancel := cleanupContext()
 			defer cancel()
 			retErr = errors.Join(retErr, c.disposeGroup(cleanup, g, created))

@@ -2,6 +2,21 @@
 
 [Back to README](../README.md)
 
+## Connection errors
+
+Use `errors.Is(err, context.DeadlineExceeded)` for setup timeouts and
+`errors.As` with `net.Error` for network timeouts. Forwarding a setup deadline
+to an independently owned transport may also produce `context.Canceled`;
+the returned error preserves both causes, so check for a deadline first.
+An `io.EOF` during binding is a closed connection, not evidence of a timeout.
+Operation descriptions and underlying errors are preserved; do not classify
+failures by matching error strings.
+
+The application owns retry policy. Stop retrying when its long-lived task
+context is canceled. A canceled individual call or transport does not by itself
+mean that the task should stop. Reconnect with backoff after transient connection
+failures, and report configuration or authentication failures separately.
+
 ## Persistent groups
 
 Use a persistent group for periodic reads and on-demand writes. Register items

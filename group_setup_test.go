@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
@@ -122,52 +123,63 @@ func groupSetupReference(t *testing.T, flags uint32) *dcom.InterfacePointer {
 }
 
 func TestPersistentGroupSetupCancellationReleasesReferences(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		setup, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		server := &groupSetupConn{
-			lifetime:       t.Context(),
-			groupReference: groupSetupReference(t, 0x1000),
+	for _, deadline := range []bool{false, true} {
+		name := "cancel"
+		if deadline {
+			name = "deadline"
 		}
-		c := &dcomConn{
-			rpcCtx:        t.Context(),
-			serverConn:    server,
-			serverOXID:    1,
-			remoteUnknown: &dcom.IPID{Data1: 9},
-		}
-		var remote *groupSetupConn
-		_, err := c.openPersistentGroup(
-			setup,
-			"test",
-			500,
-			0,
-			func(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
-				if iid.Equals(iopcGroupStateMgtIID.GUID().UUID()) {
-					cancel()
-					<-ctx.Done()
-					return nil, ctx.Err()
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				setup, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				server := &groupSetupConn{
+					lifetime:       t.Context(),
+					groupReference: groupSetupReference(t, 0x1000),
 				}
-				conn := &groupSetupConn{lifetime: ctx}
-				if iid.Equals(rem.RemoteUnknownSyntaxV0_0.IfUUID) {
-					remote = conn
+				c := &dcomConn{
+					rpcCtx:        t.Context(),
+					serverConn:    server,
+					serverOXID:    1,
+					remoteUnknown: &dcom.IPID{Data1: 9},
 				}
-				return conn, nil
-			},
-		)
-		if !errors.Is(err, context.Canceled) {
-			t.Fatal(err)
-		}
-		if remote == nil || remote.released != 3 || !remote.closed ||
-			remote.lifetime.Err() == nil ||
-			server.removed != 1 {
-			t.Fatalf(
-				"cancellation skipped reference cleanup: remote=%+v removed=%d err=%v",
-				remote,
-				server.removed,
-				err,
-			)
-		}
-	})
+				var remote *groupSetupConn
+				_, err := c.openPersistentGroup(
+					setup,
+					"test",
+					500,
+					0,
+					func(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
+						if iid.Equals(iopcGroupStateMgtIID.GUID().UUID()) {
+							if !deadline {
+								cancel()
+							}
+							<-ctx.Done()
+							return nil, ctx.Err()
+						}
+						conn := &groupSetupConn{lifetime: ctx}
+						if iid.Equals(rem.RemoteUnknownSyntaxV0_0.IfUUID) {
+							remote = conn
+						}
+						return conn, nil
+					},
+				)
+				if !errors.Is(err, context.Canceled) ||
+					errors.Is(err, context.DeadlineExceeded) != deadline {
+					t.Fatal(err)
+				}
+				if remote == nil || remote.released != 3 || !remote.closed ||
+					remote.lifetime.Err() == nil ||
+					server.removed != 1 {
+					t.Fatalf(
+						"cancellation skipped reference cleanup: remote=%+v removed=%d err=%v",
+						remote,
+						server.removed,
+						err,
+					)
+				}
+			})
+		})
+	}
 }
 
 func TestPersistentGroupTransportsSurviveSetupContext(t *testing.T) {
