@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"errors"
+	"io"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -21,6 +22,7 @@ type groupSetupConn struct {
 	removed        int
 	released       int
 	closed         bool
+	closeErr       error
 }
 
 func (c *groupSetupConn) Bind(
@@ -34,7 +36,7 @@ func (c *groupSetupConn) Close(
 	context.Context,
 ) error {
 	c.closed = true
-	return nil
+	return c.closeErr
 }
 
 func (c *groupSetupConn) Invoke(
@@ -167,6 +169,13 @@ func TestPersistentGroupSetupCancellationReleasesReferences(t *testing.T) {
 					errors.Is(err, context.DeadlineExceeded) != deadline {
 					t.Fatal(err)
 				}
+				wantPrimary := context.Canceled
+				if deadline {
+					wantPrimary = context.DeadlineExceeded
+				}
+				if !errors.Is(firstErrorLeaf(err), wantPrimary) {
+					t.Fatalf("setup cancellation lost its precedence: %v", err)
+				}
 				if remote == nil || remote.released != 3 || !remote.closed ||
 					remote.lifetime.Err() == nil ||
 					server.removed != 1 {
@@ -179,6 +188,28 @@ func TestPersistentGroupSetupCancellationReleasesReferences(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestPersistentGroupSetupErrorPrecedesCleanupTimeout(t *testing.T) {
+	server := &groupSetupConn{
+		lifetime: t.Context(), groupReference: groupSetupReference(t, 0x1000),
+	}
+	c := &dcomConn{
+		rpcCtx: t.Context(), serverConn: server, serverOXID: 1,
+		remoteUnknown: &dcom.IPID{Data1: 9},
+	}
+	_, err := c.openPersistentGroup(t.Context(), "test", 500, 0,
+		func(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
+			if iid.Equals(iopcGroupStateMgtIID.GUID().UUID()) {
+				return nil, io.EOF
+			}
+			return &groupSetupConn{lifetime: ctx, closeErr: context.DeadlineExceeded}, nil
+		},
+	)
+	if !errors.Is(firstErrorLeaf(err), io.EOF) || !errors.Is(err, context.DeadlineExceeded) ||
+		server.removed != 1 {
+		t.Fatalf("setup and cleanup causes lost their ordering: %v", err)
 	}
 }
 

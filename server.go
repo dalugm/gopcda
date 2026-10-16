@@ -22,6 +22,11 @@ type Server struct {
 
 // Connect establishes a session using ctx only for connection setup. After success,
 // canceling ctx does not end the session. Always call Close to release it.
+//
+// When setup and cleanup both fail, joined errors put the setup failure first.
+// A restored setup deadline precedes the transport cancellation that it caused.
+// This ordering allows diagnostics to follow the first branch of joined errors;
+// errors.Is and errors.As on the complete error still inspect all causes.
 func Connect(ctx context.Context, cfg ServerConfig) (*Server, error) {
 	return connect(ctx, cfg, dialDCOM)
 }
@@ -51,6 +56,7 @@ func connect(
 // AddGroup creates an active, persistent DA2 group. updateRate must be a positive
 // whole number of milliseconds, at most 4294967295ms. deadband is a percentage
 // between 0 and 100. RevisedUpdateRate reports the period accepted by the server.
+// Setup and cleanup errors follow the ordering documented by Connect.
 func (s *Server) AddGroup(
 	ctx context.Context,
 	name string,

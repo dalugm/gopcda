@@ -120,7 +120,10 @@ func TestConnectPreservesActivationFailureCauses(t *testing.T) {
 						}
 						return original
 					}
-					epmCleanupErr := errors.New("activation cleanup failed")
+					epmCleanupErr := fmt.Errorf(
+						"activation cleanup failed: %w",
+						context.DeadlineExceeded,
+					)
 					serverCleanupErr := errors.New("object transport cleanup failed")
 					epmCloses, serverCloses := 0, 0
 					closeConn := func(count *int, cleanupErr error) func(context.Context) error {
@@ -209,8 +212,20 @@ func TestConnectPreservesActivationFailureCauses(t *testing.T) {
 					) {
 						t.Fatalf("activation stage lost: %v", err)
 					}
-					if errors.Is(err, context.DeadlineExceeded) != (scenario == "deadline") {
-						t.Fatalf("incorrect deadline classification: %v", err)
+					wantPrimary := map[string]error{
+						"deadline":        context.DeadlineExceeded,
+						"cancel":          context.Canceled,
+						"EOF":             io.EOF,
+						"network timeout": os.ErrDeadlineExceeded,
+					}[scenario]
+					if !errors.Is(firstErrorLeaf(err), wantPrimary) {
+						t.Fatalf("setup failure no longer precedes cleanup: %v", err)
+					}
+					if errors.Is(
+						err,
+						context.DeadlineExceeded,
+					) != (scenario == "deadline" || stage.epmCloses > 0) {
+						t.Fatalf("setup or cleanup deadline lost: %v", err)
 					}
 					if errors.Is(
 						err,
@@ -229,6 +244,30 @@ func TestConnectPreservesActivationFailureCauses(t *testing.T) {
 			})
 		}
 	}
+}
+
+// firstErrorLeaf checks the public ordering contract without discarding the
+// remaining causes from the errors exercised by these tests.
+func firstErrorLeaf(err error) error {
+	for err != nil {
+		switch e := err.(type) { //nolint:errorlint // Inspect this node's unwrap shape to verify branch order.
+		case interface{ Unwrap() []error }:
+			children := e.Unwrap()
+			if len(children) == 0 {
+				return err
+			}
+			err = children[0]
+		case interface{ Unwrap() error }:
+			child := e.Unwrap()
+			if child == nil {
+				return err
+			}
+			err = child
+		default:
+			return err
+		}
+	}
+	return nil
 }
 
 func TestCleanupTransportPreservesSetupDeadline(t *testing.T) {
