@@ -11,42 +11,104 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf16"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
+	iact "github.com/oiweiwei/go-msrpc/msrpc/dcom/iactivation/v0"
+	"github.com/oiweiwei/go-msrpc/ndr"
 )
 
 type activationFailureConn struct {
 	dcerpc.Conn
-	bind  func(context.Context) error
-	close func(context.Context) error
+	bind   func(context.Context) error
+	invoke func(context.Context, dcerpc.Operation) error
+	close  func(context.Context) error
 }
 
 func (c *activationFailureConn) Bind(ctx context.Context, _ ...dcerpc.Option) (dcerpc.Conn, error) {
-	return nil, c.bind(ctx)
+	if err := c.bind(ctx); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (c *activationFailureConn) Invoke(
+	ctx context.Context,
+	op dcerpc.Operation,
+	_ ...dcerpc.CallOption,
+) error {
+	return c.invoke(ctx, op)
 }
 
 func (c *activationFailureConn) Close(ctx context.Context) error { return c.close(ctx) }
 
+func activationResponseFixture(t *testing.T) *iact.RemoteActivationResponse {
+	t.Helper()
+	data, err := ndr.Marshal(&dcom.ObjectReference{
+		Signature: []byte("MEOW"),
+		Flags:     1,
+		IID:       iopcServerIID,
+		ObjectReference: &dcom.ObjectReference_ObjectReference{
+			Value: &dcom.ObjectReference_Standard{
+				Standard: &dcom.ObjectReferenceStandard{
+					ResolverAddr: &dcom.DualStringArray{},
+					Std: &dcom.StdObjectReference{
+						OXID: 1, OID: 2, IPID: &dcom.IPID{Data1: 10}, PublicReferencesCount: 1,
+					},
+				},
+			},
+		},
+	}, ndr.Opaque)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings := append([]uint16{ncacnIPTCP}, utf16.Encode([]rune("opc.test[49672]"))...)
+	bindings = append(bindings, 0, 0)
+	return &iact.RemoteActivationResponse{
+		Interfaces: 1,
+		ORPCThat:   &dcom.ORPCThat{},
+		OXID:       1,
+		OXIDBindings: &dcom.DualStringArray{
+			StringArray:    bindings,
+			SecurityOffset: uint16(len(bindings)),
+		},
+		RemoteUnknown: &dcom.IPID{Data1: 9},
+		ServerVersion: &dcom.COMVersion{MajorVersion: 5, MinorVersion: 7},
+		InterfaceData: []*dcom.InterfacePointer{{Data: data, DataCount: uint32(len(data))}},
+		Results:       []int32{0},
+	}
+}
+
 func TestConnectPreservesActivationFailureCauses(t *testing.T) {
-	for _, scenario := range []string{"deadline", "cancel", "EOF", "network timeout"} {
-		t.Run(scenario, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				setup, cancel := context.WithTimeout(t.Context(), time.Second)
-				defer cancel()
-				var transportCtx context.Context
-				var original error
-				cleanupErr := errors.New("activation cleanup failed")
-				closed := false
-				wire := &activationFailureConn{
-					bind: func(ctx context.Context) error {
-						transportCtx = ctx
+	for _, stage := range []struct {
+		name         string
+		context      string
+		dials        int
+		epmCloses    int
+		serverCloses int
+	}{
+		{"dial epm", "dial epm 192.0.2.1", 1, 0, 0},
+		{"bind activation", "bind activation", 1, 1, 0},
+		{"remote activation", "remote activation", 1, 1, 0},
+		{"dial server", "dial server conn 192.0.2.1 port 49672", 2, 1, 0},
+		{"bind interface", "bind activated interface", 2, 1, 1},
+	} {
+		for _, scenario := range []string{"deadline", "cancel", "EOF", "network timeout"} {
+			t.Run(stage.name+"/"+scenario, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					setup, cancel := context.WithTimeout(t.Context(), time.Second)
+					defer cancel()
+					var transportCtx context.Context
+					var original error
+					fail := func(ctx context.Context) error {
 						switch scenario {
 						case "cancel":
 							cancel()
 							fallthrough
 						case "deadline":
 							<-ctx.Done()
-							original = fmt.Errorf("bind: read buffer: %w", ctx.Err())
+							original = fmt.Errorf("transport: %w", ctx.Err())
 						case "EOF":
 							original = io.EOF
 						case "network timeout":
@@ -57,62 +119,115 @@ func TestConnectPreservesActivationFailureCauses(t *testing.T) {
 							}
 						}
 						return original
-					},
-					close: func(ctx context.Context) error {
-						closed = true
-						if ctx.Err() != nil {
-							t.Fatal("cleanup reused the canceled setup context")
-						}
-						// A deadline reached only during cleanup must not relabel EOF.
-						time.Sleep(2 * time.Second)
-						return cleanupErr
-					},
-				}
-				cfg := ServerConfig{Host: "192.0.2.1", CLSID: opcEnumCLSID}
-				server, err := connect(
-					setup,
-					cfg,
-					func(ctx context.Context, cfg ServerConfig) (connection, error) {
-						return activateWithDial(
-							ctx,
-							cfg,
-							iopcServerIID,
-							func(context.Context, string, ...dcerpc.Option) (dcerpc.Conn, error) { return wire, nil },
-						)
-					},
-				)
-				if server != nil || !closed || transportCtx.Err() == nil ||
-					!errors.Is(err, original) || !errors.Is(err, cleanupErr) {
-					t.Fatalf(
-						"failure lost its cause or cleanup: server=%v closed=%v err=%v",
-						server,
-						closed,
-						err,
-					)
-				}
-				if !strings.Contains(
-					err.Error(),
-					"opcda: connect 192.0.2.1: dcom: bind activation:",
-				) {
-					t.Fatalf("activation stage lost: %v", err)
-				}
-				if errors.Is(err, context.DeadlineExceeded) != (scenario == "deadline") {
-					t.Fatalf("incorrect deadline classification: %v", err)
-				}
-				if errors.Is(
-					err,
-					context.Canceled,
-				) != (scenario == "cancel" || scenario == "deadline") {
-					t.Fatalf("transport cancellation cause changed: %v", err)
-				}
-				if scenario == "network timeout" {
-					var networkErr net.Error
-					if !errors.As(err, &networkErr) || !networkErr.Timeout() {
-						t.Fatalf("network timeout type lost: %v", err)
 					}
-				}
+					epmCleanupErr := errors.New("activation cleanup failed")
+					serverCleanupErr := errors.New("object transport cleanup failed")
+					epmCloses, serverCloses := 0, 0
+					closeConn := func(count *int, cleanupErr error) func(context.Context) error {
+						return func(ctx context.Context) error {
+							*count += 1
+							if ctx.Err() != nil {
+								t.Fatal("cleanup reused the canceled setup context")
+							}
+							// A deadline reached only during cleanup must not relabel EOF.
+							time.Sleep(2 * time.Second)
+							return cleanupErr
+						}
+					}
+					response := activationResponseFixture(t)
+					epm := &activationFailureConn{
+						bind: func(ctx context.Context) error {
+							if stage.name == "bind activation" {
+								return fail(ctx)
+							}
+							return nil
+						},
+						invoke: func(ctx context.Context, op dcerpc.Operation) error {
+							if op.OpName() != "/IActivation/v0/RemoteActivation" {
+								t.Fatalf("unexpected activation operation: %s", op.OpName())
+							}
+							if stage.name == "remote activation" {
+								return fail(ctx)
+							}
+							return operationResponse(op, response)
+						},
+						close: closeConn(&epmCloses, epmCleanupErr),
+					}
+					object := &activationFailureConn{
+						bind:  fail,
+						close: closeConn(&serverCloses, serverCleanupErr),
+					}
+					dials := 0
+					dial := func(ctx context.Context, _ string, _ ...dcerpc.Option) (dcerpc.Conn, error) {
+						dials++
+						transportCtx = ctx
+						switch dials {
+						case 1:
+							if stage.name == "dial epm" {
+								return nil, fail(ctx)
+							}
+							return epm, nil
+						case 2:
+							if stage.name == "dial server" {
+								return nil, fail(ctx)
+							}
+							return object, nil
+						default:
+							t.Fatal("activation retried unexpectedly")
+							return nil, io.EOF
+						}
+					}
+					server, err := connect(
+						setup,
+						ServerConfig{Host: "192.0.2.1", CLSID: opcEnumCLSID},
+						func(ctx context.Context, cfg ServerConfig) (connection, error) {
+							return activateWithDial(ctx, cfg, iopcServerIID, dial)
+						},
+					)
+					if server != nil || original == nil || transportCtx == nil ||
+						transportCtx.Err() == nil ||
+						dials != stage.dials ||
+						epmCloses != stage.epmCloses ||
+						serverCloses != stage.serverCloses {
+						t.Fatalf(
+							"unexpected activation or cleanup: server=%v dials=%d closes=%d/%d err=%v",
+							server,
+							dials,
+							epmCloses,
+							serverCloses,
+							err,
+						)
+					}
+					if !errors.Is(err, original) ||
+						errors.Is(err, epmCleanupErr) != (stage.epmCloses > 0) ||
+						errors.Is(err, serverCleanupErr) != (stage.serverCloses > 0) {
+						t.Fatalf("lost transport or cleanup cause: %v", err)
+					}
+					if !strings.Contains(
+						err.Error(),
+						"opcda: connect 192.0.2.1: dcom: "+stage.context+":",
+					) {
+						t.Fatalf("activation stage lost: %v", err)
+					}
+					if errors.Is(err, context.DeadlineExceeded) != (scenario == "deadline") {
+						t.Fatalf("incorrect deadline classification: %v", err)
+					}
+					if errors.Is(
+						err,
+						context.Canceled,
+					) != (scenario == "cancel" || scenario == "deadline") {
+						t.Fatalf("transport cancellation cause changed: %v", err)
+					}
+					if scenario == "network timeout" {
+						var networkErr *net.OpError
+						if !errors.As(err, &networkErr) || !errors.Is(networkErr, original) ||
+							!networkErr.Timeout() {
+							t.Fatalf("network timeout type lost: %v", err)
+						}
+					}
+				})
 			})
-		})
+		}
 	}
 }
 
