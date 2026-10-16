@@ -111,14 +111,3 @@ func bindCleanupTransport(
 	}
 	return conn, cancel, nil
 }
-
-// setupContextError restores the caller's deadline when forwarding cancellation
-// to a transport with an independent lifetime has turned it into Canceled.
-// Keep the transport error too: it may carry additional failures and RPC context.
-func setupContextError(ctx context.Context, err error) error {
-	if cause := ctx.Err(); cause != nil && errors.Is(err, context.Canceled) &&
-		!errors.Is(err, cause) {
-		return errors.Join(cause, err)
-	}
-	return err
-}

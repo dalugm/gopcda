@@ -1,6 +1,7 @@
 package opcda
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -69,6 +70,18 @@ func describeOPCError(code uint32) (string, string) {
 func hresultError(operation, itemID string, code int32) error {
 	return &HRESULTError{Operation: operation, ItemID: itemID, Code: uint32(code)}
 }
+
+// setupContextError restores the caller's deadline when forwarding cancellation
+// to a transport with an independent lifetime has turned it into Canceled.
+// Keep the transport error too: it may carry additional failures and RPC context.
+func setupContextError(ctx context.Context, err error) error {
+	if cause := ctx.Err(); cause != nil && errors.Is(err, context.Canceled) &&
+		!errors.Is(err, cause) {
+		return errors.Join(cause, err)
+	}
+	return err
+}
+
 func unknownWrite(err error) error { return fmt.Errorf("%w: %w", ErrWriteOutcomeUnknown, err) }
 
 func unattemptedWrites(values map[string]any, cause error) map[string]error {
@@ -77,4 +90,12 @@ func unattemptedWrites(values map[string]any, cause error) map[string]error {
 		result[id] = errors.Join(ErrWriteNotAttempted, cause)
 	}
 	return result
+}
+
+func removalErrors(ids []string, cause error) map[string]error {
+	out := make(map[string]error, len(ids))
+	for _, id := range ids {
+		out[id] = cause
+	}
+	return out
 }

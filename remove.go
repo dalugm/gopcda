@@ -8,14 +8,6 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 )
 
-func removalErrors(ids []string, cause error) map[string]error {
-	out := make(map[string]error, len(ids))
-	for _, id := range ids {
-		out[id] = cause
-	}
-	return out
-}
-
 func (c *dcomConn) removeItems(
 	ctx context.Context,
 	groupID int,
