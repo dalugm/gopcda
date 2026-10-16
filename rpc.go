@@ -10,6 +10,9 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dtyp"
 	"github.com/oiweiwei/go-msrpc/ndr"
+	"github.com/oiweiwei/go-msrpc/ssp"
+	"github.com/oiweiwei/go-msrpc/ssp/credential"
+	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
 
 // opcOp sends generated OPC codecs over the connection and IPID already
@@ -69,21 +72,6 @@ func closeRPC(conn dcerpc.Conn) error {
 	return conn.Close(ctx)
 }
 
-// beginObjectOperation reserves the session until the caller finishes remote
-// cleanup and calls groupOps.Done. Admission and Close use the same lock.
-func (c *dcomConn) beginObjectOperation() error {
-	c.groupsMu.Lock()
-	defer c.groupsMu.Unlock()
-	if c.closed {
-		return ErrClosed
-	}
-	if err := c.keepaliveError(); err != nil {
-		return err
-	}
-	c.groupOps.Add(1)
-	return nil
-}
-
 // bindCleanupTransport forwards operation cancellation only while binding. The
 // transport then follows lifetime until cancel is called after remote cleanup.
 func bindCleanupTransport(
@@ -110,4 +98,36 @@ func bindCleanupTransport(
 		return nil, nil, err
 	}
 	return conn, cancel, nil
+}
+
+// Each object interface has its own presentation context and IPID. Separate
+// connections avoid changing the existing IOPCServer connection's context.
+func (c *dcomConn) bindObjectInterface(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
+	ctx = gssapi.NewSecurityContext(
+		ctx,
+		gssapi.WithCredential(
+			credential.NewFromPassword(c.cfg.Domain+"\\"+c.cfg.Username, c.cfg.Password),
+		),
+		gssapi.WithMechanismFactory(ssp.NTLM),
+	)
+	raw, err := dcerpc.Dial(
+		ctx,
+		c.cfg.Host,
+		dcerpc.WithEndpoint("ncacn_ip_tcp:["+c.objectPort+"]"),
+		dcerpc.WithTargetName(c.cfg.Host),
+		dcerpc.WithMechanism(ssp.NTLM),
+	)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := raw.Bind(
+		ctx,
+		dcerpc.WithAbstractSyntax(&dcerpc.SyntaxID{IfUUID: iid}),
+		dcerpc.WithSeal(),
+		dcerpc.WithTargetName(c.cfg.Host),
+	)
+	if err != nil {
+		return nil, errors.Join(err, closeRPC(raw))
+	}
+	return conn, nil
 }

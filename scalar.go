@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -102,4 +103,99 @@ func writeVariantDepth(value any, depth int) (*oaut.Variant, error) {
 		}
 	}
 	return v, nil
+}
+
+func scalarValue(v *oaut.Variant) (any, error) {
+	return scalarValueDepth(v, 0)
+}
+
+func scalarValueDepth(v *oaut.Variant, depth int) (any, error) {
+	if depth > 32 {
+		return nil, errors.New("VARIANT nesting exceeds 32")
+	}
+	if v == nil || v.VarUnion == nil {
+		return nil, errors.New("missing VARIANT value")
+	}
+	if v.VT&VTByRef != 0 {
+		base := *v
+		base.VT &^= VTByRef
+		if base.VT == VTVariant {
+			inner, ok := v.VarUnion.GetValue().(*oaut.Variant)
+			if !ok || inner == nil {
+				return nil, errors.New("missing BYREF VARIANT")
+			}
+			value, err := scalarValueDepth(inner, depth+1)
+			if inner.VT&VTByRef == 0 {
+				value = Variant{Type: inner.VT, Value: value}
+			}
+			return Variant{Type: v.VT, Value: value}, err
+		}
+		value, err := scalarValueDepth(&base, depth+1)
+		return Variant{Type: v.VT, Value: value}, err
+	}
+	if v.VT&VTArray != 0 {
+		a, ok := v.VarUnion.GetValue().(*oaut.SafeArray)
+		if !ok {
+			return nil, errors.New("invalid SAFEARRAY")
+		}
+		return readArray(a, v.VT&^VTArray, depth+1)
+	}
+	switch v.VT {
+	case VTEmpty, VTNull:
+		return nil, nil
+	case VTI2, VTI4, VTR4, VTR8, VTUI1, VTUI2, VTUI4, VTI8, VTUI8, VTInt, VTUint:
+		return v.VarUnion.GetValue(), nil
+	case VTDate:
+		value, ok := v.VarUnion.GetValue().(float64)
+		if !ok {
+			return nil, errors.New("invalid VARIANT_DATE")
+		}
+		return automationDate(value)
+	case VTCY:
+		value, ok := v.VarUnion.GetValue().(*oaut.Currency)
+		if !ok || value == nil {
+			return nil, errors.New("invalid VARIANT_CY")
+		}
+		return Currency(value.Int64), nil
+	case VTDecimal:
+		value, ok := v.VarUnion.GetValue().(*oaut.Decimal)
+		if !ok || value == nil || value.Scale > 28 || (value.Sign != 0 && value.Sign != 0x80) {
+			return nil, errors.New("invalid VARIANT_DECIMAL")
+		}
+		return Decimal{
+			Hi:       value.Hi32,
+			Lo:       value.Lo64,
+			Scale:    value.Scale,
+			Negative: value.Sign == 0x80,
+		}, nil
+	case VTError:
+		value, ok := v.VarUnion.GetValue().(int32)
+		if !ok {
+			return nil, errors.New("invalid VARIANT_ERROR")
+		}
+		return ErrorCode(uint32(value)), nil
+	case VTBSTR:
+		value, ok := v.VarUnion.GetValue().(*oaut.String)
+		if !ok {
+			return nil, errors.New("invalid VARIANT_BSTR")
+		}
+		if value == nil {
+			return "", nil
+		}
+		return value.Data, nil
+	case VTI1:
+		value, ok := v.VarUnion.GetValue().(uint8)
+		if !ok {
+			return nil, errors.New("invalid VARIANT_I1")
+		}
+		return int8(value), nil
+	case VTBool:
+		value, ok := v.VarUnion.GetValue().(int16)
+		if !ok {
+			return nil, errors.New("invalid VARIANT_BOOL")
+		}
+		return value != 0, nil
+	default:
+		return nil, fmt.Errorf("unsupported VARIANT type 0x%04x", v.VT)
+	}
 }

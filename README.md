@@ -202,6 +202,20 @@ codecs remain where generated bindings cannot express existing contracts:
 length-counted BSTR reads, BYREF values and strict VARIANT/array validation.
 UTF-16 strings and optional group-state fields use the upstream codecs.
 
+Source layout:
+
+| Area | Files |
+| --- | --- |
+| Public session, group and value contracts | `opcda.go`, `server.go`, `group.go`, `value.go`, `quality.go`, `vartype.go` |
+| Shared error types and error handling | `errors.go`; operation-specific context stays at the call site |
+| DCOM activation, transport and interface binding | `dcom.go`, `rpc.go`, `transport.go`, `group_dcom.go` |
+| Session teardown and object keepalive | `dcom_lifetime.go`, `keepalive.go` |
+| OPC operations | `read.go`, `write.go`, `batch.go`, `remove.go`, `browse.go`, `properties.go`, `progid.go` |
+| Value conversion | `scalar.go`, `array.go`, `date.go` |
+| NDR encoding and decoding | `*_wire.go`, including DCOM object references in `dcom_reference_wire.go` |
+| Optional command-line tool | `cmd/opcda/` |
+| Tests and usage documentation | Adjacent `*_test.go` files and `docs/usage.md` |
+
 ## License
 
 [MIT](LICENSE). Dependencies retain their own licenses.

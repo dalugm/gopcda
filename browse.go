@@ -12,10 +12,6 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	"github.com/oiweiwei/go-msrpc/msrpc/dtyp"
-	"github.com/oiweiwei/go-msrpc/ndr"
-	"github.com/oiweiwei/go-msrpc/ssp"
-	"github.com/oiweiwei/go-msrpc/ssp/credential"
-	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
 
 var (
@@ -82,38 +78,6 @@ func collectItemIDs(
 	}
 	slices.Sort(ids)
 	return ids, nil
-}
-
-// Each object interface has its own presentation context and IPID. Separate
-// connections avoid changing the existing IOPCServer connection's context.
-func (c *dcomConn) bindObjectInterface(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
-	ctx = gssapi.NewSecurityContext(
-		ctx,
-		gssapi.WithCredential(
-			credential.NewFromPassword(c.cfg.Domain+"\\"+c.cfg.Username, c.cfg.Password),
-		),
-		gssapi.WithMechanismFactory(ssp.NTLM),
-	)
-	raw, err := dcerpc.Dial(
-		ctx,
-		c.cfg.Host,
-		dcerpc.WithEndpoint("ncacn_ip_tcp:["+c.objectPort+"]"),
-		dcerpc.WithTargetName(c.cfg.Host),
-		dcerpc.WithMechanism(ssp.NTLM),
-	)
-	if err != nil {
-		return nil, err
-	}
-	conn, err := raw.Bind(
-		ctx,
-		dcerpc.WithAbstractSyntax(&dcerpc.SyntaxID{IfUUID: iid}),
-		dcerpc.WithSeal(),
-		dcerpc.WithTargetName(c.cfg.Host),
-	)
-	if err != nil {
-		return nil, errors.Join(err, closeRPC(raw))
-	}
-	return conn, nil
 }
 
 func (c *dcomConn) browseItemIDs(ctx context.Context) (ids []string, retErr error) {
@@ -238,28 +202,4 @@ func (c *dcomConn) browseItemIDs(ctx context.Context) (ids []string, retErr erro
 		)
 		return r, err
 	})
-}
-
-func decodeStandardReference(
-	p *dcom.InterfacePointer,
-	iid *uuid.UUID,
-) (*dcom.StdObjectReference, error) {
-	if p == nil {
-		return nil, errors.New("null interface pointer")
-	}
-	obj := &dcom.ObjectReference{}
-	if err := ndr.Unmarshal(p.Data, obj, ndr.Opaque); err != nil {
-		return nil, err
-	}
-	if string(obj.Signature) != "MEOW" || obj.Flags != 1 || obj.IID == nil ||
-		!obj.IID.GUID().UUID().Equals(iid) ||
-		obj.ObjectReference == nil {
-		return nil, errors.New("unexpected OBJREF signature, type or IID")
-	}
-	ref, ok := obj.ObjectReference.GetValue().(*dcom.ObjectReferenceStandard)
-	if !ok || ref == nil || ref.Std == nil || ref.Std.IPID == nil ||
-		ref.Std.IPID.UUID().Equals(&uuid.UUID{}) {
-		return nil, errors.New("missing standard IPID")
-	}
-	return ref.Std, nil
 }
