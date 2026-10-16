@@ -19,6 +19,11 @@ failures, and report configuration or authentication failures separately.
 
 ## Persistent groups
 
+Group operation errors include the operation and group name, including failures
+before an RPC is sent. They preserve causes for `errors.Is` and `errors.As`.
+Wrapping the operation error does not change partial results or per-item errors;
+inspect both when a call returns them together.
+
 Use a persistent group for periodic reads and on-demand writes. Register items
 once, then reuse the group's connections and server handles:
 

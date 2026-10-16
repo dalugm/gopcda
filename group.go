@@ -30,7 +30,7 @@ func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error)
 	ctx, done := g.server.operationContext(ctx)
 	defer done()
 	if err := g.server.operationError(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opcda: add items to group %q: %w", g.name, err)
 	}
 	items, err := g.server.conn.addItems(ctx, g.id, itemIDs)
 	for _, it := range items {
@@ -40,7 +40,7 @@ func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error)
 		it.group = g
 	}
 	if err != nil {
-		return items, fmt.Errorf("opcda: add items to %q: %w", g.name, err)
+		return items, fmt.Errorf("opcda: add items to group %q: %w", g.name, err)
 	}
 	return items, nil
 }
@@ -57,12 +57,16 @@ func (g *Group) Read(ctx context.Context, source ReadSource) ([]ReadResult, erro
 	ctx, done := g.server.operationContext(ctx)
 	defer done()
 	if err := g.server.operationError(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opcda: read group %q: %w", g.name, err)
 	}
 	if err := source.validate(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opcda: read group %q: %w", g.name, err)
 	}
-	return g.server.conn.readGroup(ctx, g.id, source == SourceCache)
+	results, err := g.server.conn.readGroup(ctx, g.id, source == SourceCache)
+	if err != nil {
+		return results, fmt.Errorf("opcda: read group %q: %w", g.name, err)
+	}
+	return results, nil
 }
 
 // ReadItems performs a synchronous read from source on specific items.
@@ -76,12 +80,16 @@ func (g *Group) ReadItems(
 	ctx, done := g.server.operationContext(ctx)
 	defer done()
 	if err := g.server.operationError(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opcda: read items from group %q: %w", g.name, err)
 	}
 	if err := source.validate(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("opcda: read items from group %q: %w", g.name, err)
 	}
-	return g.server.conn.read(ctx, g.id, itemIDs, source == SourceCache)
+	results, err := g.server.conn.read(ctx, g.id, itemIDs, source == SourceCache)
+	if err != nil {
+		return results, fmt.Errorf("opcda: read items from group %q: %w", g.name, err)
+	}
+	return results, nil
 }
 
 // Write writes values to items in this group.
@@ -95,9 +103,14 @@ func (g *Group) Write(ctx context.Context, values map[string]any) (map[string]er
 	ctx, done := g.server.operationContext(ctx)
 	defer done()
 	if err := g.server.operationError(ctx); err != nil {
-		return unattemptedWrites(values, err), err
+		results := unattemptedWrites(values, err)
+		return results, fmt.Errorf("opcda: write to group %q: %w", g.name, err)
 	}
-	return g.server.conn.write(ctx, g.id, values)
+	results, err := g.server.conn.write(ctx, g.id, values)
+	if err != nil {
+		return results, fmt.Errorf("opcda: write to group %q: %w", g.name, err)
+	}
+	return results, nil
 }
 
 // SetActive activates or deactivates the group without changing its update rate
@@ -106,7 +119,7 @@ func (g *Group) SetActive(ctx context.Context, active bool) error {
 	ctx, done := g.server.operationContext(ctx)
 	defer done()
 	if err := g.server.operationError(ctx); err != nil {
-		return err
+		return fmt.Errorf("opcda: set group %q active=%v: %w", g.name, active, err)
 	}
 	if err := g.server.conn.setGroupActive(ctx, g.id, active); err != nil {
 		return fmt.Errorf("opcda: set group %q active=%v: %w", g.name, active, err)
@@ -119,9 +132,12 @@ func (g *Group) Remove(ctx context.Context) error {
 	ctx, done := g.server.operationContext(ctx)
 	defer done()
 	if err := g.server.operationError(ctx); err != nil {
-		return err
+		return fmt.Errorf("opcda: remove group %q: %w", g.name, err)
 	}
-	return g.server.conn.removeGroup(ctx, g.id)
+	if err := g.server.conn.removeGroup(ctx, g.id); err != nil {
+		return fmt.Errorf("opcda: remove group %q: %w", g.name, err)
+	}
+	return nil
 }
 
 // RemoveItems unregisters items without removing the group or closing its session.
@@ -133,7 +149,12 @@ func (g *Group) RemoveItems(ctx context.Context, itemIDs []string) (map[string]e
 	ctx, done := g.server.operationContext(ctx)
 	defer done()
 	if err := g.server.operationError(ctx); err != nil {
-		return removalErrors(itemIDs, err), err
+		results := removalErrors(itemIDs, err)
+		return results, fmt.Errorf("opcda: remove items from group %q: %w", g.name, err)
 	}
-	return g.server.conn.removeItems(ctx, g.id, itemIDs)
+	results, err := g.server.conn.removeItems(ctx, g.id, itemIDs)
+	if err != nil {
+		return results, fmt.Errorf("opcda: remove items from group %q: %w", g.name, err)
+	}
+	return results, nil
 }
