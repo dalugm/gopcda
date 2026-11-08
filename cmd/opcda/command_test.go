@@ -76,7 +76,8 @@ func TestCommands(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &value); err != nil {
 				t.Fatal(err)
 			}
-			if f.id != args[1] || value["value"] != 12.5 || value["qualityGood"] != false ||
+			if f.id != args[1] || value["value"] != 12.5 || value["qualityClass"] != "bad" ||
+				value["qualityDescription"] != "Bad (communication failure)" ||
 				value["quality"] != "0x0018" ||
 				value["timestamp"] != "1970-01-01T00:00:01Z" {
 				t.Fatal(value)

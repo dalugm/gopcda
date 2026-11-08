@@ -175,6 +175,8 @@ DATE timezone semantics and CLI input formats.
   error; property values still require checking each `ItemProperty.Error`.
 - Preserve quality and server timestamps. RPC success does not imply Good quality.
   Use `QualityIsGood` and `QualityDescription` when interpreting samples.
+  CLI reads expose the raw `quality`, `qualityClass` and `qualityDescription`;
+  scripts can test `qualityClass == "good"` instead of the former `qualityGood`.
 - Writes are never automatically retried. Distinguish `ErrWriteNotAttempted` from
   `ErrWriteOutcomeUnknown`; the latter may already have changed the device.
 - Calls within a group are serialized, without a FIFO guarantee. The caller owns

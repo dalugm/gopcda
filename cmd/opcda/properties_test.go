@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	opcda "github.com/dalugm/gopcda"
@@ -14,6 +15,171 @@ import (
 type propertyServer struct {
 	fakeServer
 	properties []opcda.ItemProperty
+}
+
+func TestPropertiesExplainCanonicalTypeAndQuality(t *testing.T) {
+	propertyErr := errors.New("property unavailable")
+	for _, tt := range []struct {
+		name                          string
+		id                            uint32
+		value                         any
+		err                           error
+		canonical, class, description string
+	}{
+		{name: "canonical float", id: 1, value: int16(4), canonical: "VT_R4 (float32)"},
+		{name: "array", id: 1, value: uint16(opcda.VTArray | opcda.VTR8), canonical: "VT_ARRAY | VT_R8 (float64)"},
+		{name: "unknown canonical", id: 1, value: int16(-1), canonical: "VT_BYREF | VT_ARRAY | unknown(0x9FFF)"},
+		{name: "good", id: 3, value: int16(192), class: "good", description: "Good"},
+		{name: "vendor and limit bits", id: 3, value: int16(-61), class: "good", description: "Good"},
+		{name: "uncertain", id: 3, value: uint16(0x44), class: "uncertain", description: "Uncertain (last usable value)"},
+		{name: "reserved", id: 3, value: int16(0x80), class: "reserved", description: "Reserved quality"},
+		{name: "ordinary value", id: 2, value: int16(192)},
+		{name: "malformed canonical", id: 1, value: "4"},
+		{name: "malformed quality", id: 3, value: int32(65536)},
+		{name: "unavailable canonical", id: 1, value: int16(4), err: propertyErr},
+		{name: "unavailable quality", id: 3, value: int16(192), err: propertyErr},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := printProperties(&out, "Pump.Value", []opcda.ItemProperty{
+				{ID: tt.id, DataType: opcda.VTI2, Value: tt.value, Error: tt.err},
+			})
+			if !errors.Is(err, tt.err) {
+				t.Fatalf("lost property error: %v", err)
+			}
+			var result struct{ Properties []propertyOutput }
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Properties) != 1 {
+				t.Fatalf("lost property: %s", out.String())
+			}
+			row := result.Properties[0]
+			if row.DataTypeName != "VT_I2 (int16)" || row.CanonicalTypeName != tt.canonical ||
+				row.QualityClass != tt.class || row.QualityDescription != tt.description {
+				t.Fatalf("incorrect property interpretation: %s", out.String())
+			}
+			wantValue := tt.value
+			if tt.err != nil {
+				wantValue = nil
+			}
+			wantJSON, _ := json.Marshal(wantValue)
+			gotJSON, _ := json.Marshal(row.Value)
+			if !bytes.Equal(wantJSON, gotJSON) {
+				t.Fatalf("changed raw property value: %s", out.String())
+			}
+		})
+	}
+}
+
+func TestPropertiesDescribeTypesEvenWhenValuesAreUnavailable(t *testing.T) {
+	types := []struct {
+		code       uint16
+		wire, name string
+	}{
+		{opcda.VTEmpty, "0x0000", "VT_EMPTY (empty)"},
+		{opcda.VTI4, "0x0003", "VT_I4 (int32)"},
+		{opcda.VTBSTR, "0x0008", "VT_BSTR (string)"},
+		{opcda.VTUnknown, "0x000D", "VT_UNKNOWN (IUnknown interface)"},
+		{
+			opcda.VTArray | opcda.VTByRef | opcda.VTR8,
+			"0x6005",
+			"VT_BYREF | VT_ARRAY | VT_R8 (float64)",
+		},
+		{0x0fff, "0x0FFF", "unknown(0x0FFF)"},
+		{0x1003, "0x1003", "unknown(0x1003)"},
+	}
+	propertyErr := errors.New("property value unavailable")
+	properties := make([]opcda.ItemProperty, len(types))
+	for i, typ := range types {
+		properties[i] = opcda.ItemProperty{
+			ID:       uint32(200 + i),
+			DataType: typ.code,
+			Error:    propertyErr,
+		}
+	}
+	var out bytes.Buffer
+	if err := printProperties(&out, "Pump.Value", properties); !errors.Is(err, propertyErr) {
+		t.Fatalf("lost property failure: %v", err)
+	}
+	var result struct {
+		Properties []propertyOutput
+	}
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Properties) != len(types) {
+		t.Fatalf("lost type metadata: %s", out.String())
+	}
+	for i, property := range result.Properties {
+		if property.DataType != types[i].wire || property.DataTypeName != types[i].name ||
+			property.Value != nil || property.Error != propertyErr.Error() {
+			t.Fatalf("incorrect type metadata or lost failure: %+v", property)
+		}
+	}
+}
+
+func TestPropertiesCommandExplainsAccessRights(t *testing.T) {
+	propertyErr := errors.New("property unavailable")
+	for _, tt := range []struct {
+		name     string
+		value    any
+		err      error
+		want     []string
+		wantJSON string
+	}{
+		{name: "read", value: int32(1), want: []string{"read"}, wantJSON: "1"},
+		{name: "write", value: int32(2), want: []string{"write"}, wantJSON: "2"},
+		{name: "read and write", value: int32(3), want: []string{"read", "write"}, wantJSON: "3"},
+		{name: "no flags", value: int32(0), want: []string{}, wantJSON: "0"},
+		{name: "unsigned", value: uint32(3), want: []string{"read", "write"}, wantJSON: "3"},
+		{name: "unknown bit", value: int32(-2147483647), want: []string{"read", "unknown(0x80000000)"}, wantJSON: "-2147483647"},
+		{name: "malformed", value: "3", wantJSON: `"3"`},
+		{name: "failed", value: int32(3), err: propertyErr, wantJSON: "null"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &propertyServer{properties: []opcda.ItemProperty{
+				{
+					ID:       5,
+					Name:     "Item Access Rights",
+					DataType: opcda.VTI4,
+					Value:    tt.value,
+					Error:    tt.err,
+				},
+				{ID: 2, Name: "Item Value", DataType: opcda.VTI4, Value: int32(3)},
+			}}
+			var out, diag bytes.Buffer
+			err := run(t.Context(), []string{"properties", "Pump.Value"}, func(k string) string {
+				return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+			}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
+			if !errors.Is(err, tt.err) || !f.closed {
+				t.Fatalf("error=%v closed=%v", err, f.closed)
+			}
+			var result struct {
+				Properties []struct {
+					Value        json.RawMessage
+					AccessRights []string
+					Error        string
+				}
+			}
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Properties) != 2 {
+				t.Fatalf("lost properties: %s", out.String())
+			}
+			access := result.Properties[0]
+			if !slices.Equal(access.AccessRights, tt.want) ||
+				(access.AccessRights == nil) != (tt.want == nil) ||
+				string(access.Value) != tt.wantJSON ||
+				(access.Error != "") != (tt.err != nil) {
+				t.Fatalf("incorrect rights or lost raw value: %s", out.String())
+			}
+			if result.Properties[1].AccessRights != nil {
+				t.Fatalf("interpreted an ordinary value as access rights: %s", out.String())
+			}
+		})
+	}
 }
 
 func TestPropertiesKeepDescriptionWhenAnotherValueCannotBeJSONEncoded(t *testing.T) {

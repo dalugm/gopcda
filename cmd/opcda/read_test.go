@@ -5,11 +5,41 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
 	opcda "github.com/dalugm/gopcda"
 )
+
+func TestReadQualityOutput(t *testing.T) {
+	for _, tt := range []struct {
+		quality            uint16
+		class, description string
+	}{
+		{0x00c0, "good", "Good"},
+		{0xabdb, "good", "Good (local override)"},
+		{0xff47, "uncertain", "Uncertain (last usable value)"},
+		{0x0018, "bad", "Bad (communication failure)"},
+		{0x0080, "reserved", "Reserved quality"},
+	} {
+		var out bytes.Buffer
+		if err := printResult(&out, &opcda.ReadResult{Quality: int16(tt.quality)}); err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if _, exists := result["qualityGood"]; exists {
+			t.Fatal("obsolete boolean quality field remains")
+		}
+		if result["quality"] != fmt.Sprintf("0x%04X", tt.quality) ||
+			result["qualityClass"] != tt.class || result["qualityDescription"] != tt.description {
+			t.Fatalf("lost quality bits or meaning: %s", out.String())
+		}
+	}
+}
 
 type readResultServer struct {
 	fakeServer
@@ -37,17 +67,19 @@ func TestReadCommandKeepsResultOnCleanupFailure(t *testing.T) {
 		t.Fatalf("error=%v closed=%v", err, f.closed)
 	}
 	var result struct {
-		ItemID      string
-		Value       float32
-		Quality     string
-		QualityGood bool
-		TimestampMs int64
+		ItemID             string
+		Value              float32
+		Quality            string
+		QualityClass       string
+		QualityDescription string
+		TimestampMs        int64
 	}
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.ItemID != "Pump.Value" || result.Value != 12.5 || result.Quality != "0x0018" ||
-		result.QualityGood || result.TimestampMs != 1000 {
+		result.QualityClass != "bad" || result.QualityDescription != "Bad (communication failure)" ||
+		result.TimestampMs != 1000 {
 		t.Fatalf("lost read result: %+v", result)
 	}
 }

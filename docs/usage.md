@@ -339,6 +339,60 @@ int/uint (explicit 32-bit VT_INT/VT_UINT), empty (`""`) and null (`null`).
 Currency/decimal inputs use plain base-10 notation without exponents. Array and
 BYREF writes are available through the Go API, not through CLI text parsing.
 
+`read ITEM_ID` preserves the original quality WORD and explains its class and
+standard sub-status, for example:
+
+```json
+{
+  "quality": "0x00C0",
+  "qualityClass": "good",
+  "qualityDescription": "Good"
+}
+```
+
+`qualityClass` is `good`, `uncertain`, `bad` or `reserved`. It replaces the
+`qualityGood` boolean; scripts can test `qualityClass == "good"`, or interpret
+the raw quality code with `(code & 0xC0) == 0xC0`. Comparing the entire WORD to
+`0xC0` would miss Good samples containing other sub-status, limit or vendor bits.
+`qualityDescription` is display text, not a machine-readable status identifier.
+It does not decode vendor bits or limit bits; these remain in `quality`.
+The library still returns `ReadResult.Quality` unchanged and provides
+`QualityIsGood` / `QualityDescription` helpers.
+
+`properties ITEM_ID` includes readable names for the access-rights property
+(ID 5), alongside its original numeric `value`:
+
+```json
+{
+  "id": 5,
+  "name": "Item Access Rights",
+  "dataType": "0x0003",
+  "dataTypeName": "VT_I4 (int32)",
+  "value": 3,
+  "accessRights": ["read", "write"]
+}
+```
+
+Each property includes `dataTypeName` alongside the original `dataType` code.
+Names include the Automation symbol and its meaning, such as `VT_I4 (int32)` or
+`VT_BSTR (string)`. Array and reference flags are shown explicitly, for example
+`VT_BYREF | VT_ARRAY | VT_R8 (float64)`; unknown codes remain visible.
+This is the type of the property's value. For access rights, `VT_I4` describes
+the integer mask, not the point's measurement type.
+
+Property 1 contains the point's canonical VARTYPE. Its `canonicalTypeName`
+explains that code: `value: 4` means `VT_R4 (float32)`, even though the property's
+own `dataTypeName` is `VT_I2 (int16)`. Property 3 contains the quality WORD and
+adds `qualityClass` and `qualityDescription`, so `value: 192` is shown as `good`.
+Both retain the original numeric `value`. These annotations are omitted for
+failed properties or values that are not 16-bit integers; unknown type codes
+and the reserved quality class remain explicit.
+
+An empty `accessRights` array means neither known flag is set. Unknown bits appear
+as `unknown(0x...)`. If the property is missing, failed or not a 32-bit integer,
+the names are omitted rather than interpreted as denied access. These are
+server-advertised capabilities, not a guarantee of the current account's permissions.
+
 `resolve PROGID` queries the remote OPCEnum service and prints only the CLSID
 followed by a newline to stdout. It requires `OPCDA_HOST`, uses the same credentials
 and `OPCDA_TIMEOUT`, and ignores `OPCDA_CLSID` and `OPCDA_PROGID`. The target

@@ -15,14 +15,37 @@ func printResult(out io.Writer, r *opcda.ReadResult) error {
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(struct {
-		ItemID      string `json:"itemId"`
-		Value       any    `json:"value"`
-		Type        string `json:"type"`
-		Quality     string `json:"quality"`
-		QualityGood bool   `json:"qualityGood"`
-		Timestamp   string `json:"timestamp"`
-		TimestampMs int64  `json:"timestampMs"`
-	}{r.ItemID, r.Value, fmt.Sprintf("%T", r.Value), fmt.Sprintf("0x%04X", uint16(r.Quality)), opcda.QualityIsGood(r.Quality), time.UnixMilli(r.SourceTimestampMs).UTC().Format(time.RFC3339Nano), r.SourceTimestampMs})
+		ItemID             string `json:"itemId"`
+		Value              any    `json:"value"`
+		Type               string `json:"type"`
+		Quality            string `json:"quality"`
+		QualityClass       string `json:"qualityClass"`
+		QualityDescription string `json:"qualityDescription"`
+		Timestamp          string `json:"timestamp"`
+		TimestampMs        int64  `json:"timestampMs"`
+	}{
+		ItemID:             r.ItemID,
+		Value:              r.Value,
+		Type:               fmt.Sprintf("%T", r.Value),
+		Quality:            fmt.Sprintf("0x%04X", uint16(r.Quality)),
+		QualityClass:       qualityClass(r.Quality),
+		QualityDescription: opcda.QualityDescription(r.Quality),
+		Timestamp:          time.UnixMilli(r.SourceTimestampMs).UTC().Format(time.RFC3339Nano),
+		TimestampMs:        r.SourceTimestampMs,
+	})
+}
+
+func qualityClass(q int16) string {
+	switch {
+	case opcda.QualityIsGood(q):
+		return "good"
+	case opcda.QualityIsUncertain(q):
+		return "uncertain"
+	case opcda.QualityIsBad(q):
+		return "bad"
+	default:
+		return "reserved"
+	}
 }
 
 func parseWriteValue(text, kind string) (any, error) {
