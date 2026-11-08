@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -44,6 +45,10 @@ func QualityIsBad(q int16) bool { return q&QualityMask == QualityBad }
 // QualityIsUncertain reports whether the quality class is Uncertain.
 func QualityIsUncertain(q int16) bool { return q&QualityMask == QualityUncertain }
 
+// DefaultNetworkTimeout is the default timeout for TCP dialing and individual
+// RPC network interactions. Operation contexts may impose a shorter deadline.
+const DefaultNetworkTimeout = 10 * time.Second
+
 // ServerConfig holds connection parameters for an OPC DA server.
 type ServerConfig struct {
 	Host     string // server hostname or IP
@@ -52,6 +57,11 @@ type ServerConfig struct {
 	Password string
 	CLSID    string // COM CLSID (e.g. "{F8582CF2-88FB-11D0-B850-00C0F0104305}")
 	ProgID   string // Resolved through remote OPCEnum when CLSID is empty.
+	// NetworkTimeout limits TCP dialing and individual RPC network interactions,
+	// not the complete operation. Zero uses DefaultNetworkTimeout; negative values
+	// are invalid. Setup/call contexts and internal cleanup/keepalive deadlines
+	// remain independent and may expire sooner.
+	NetworkTimeout time.Duration
 }
 
 func (c ServerConfig) String() string {

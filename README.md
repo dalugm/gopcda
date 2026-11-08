@@ -107,6 +107,10 @@ successful connection does not end the session. Pass an operation context to eac
 call and always close the server with `Close(ctx)`, checking its cleanup error.
 Use a fresh cleanup context if the operation context has already expired.
 The connection maintains DCOM keepalive even when no persistent group exists.
+`ServerConfig.NetworkTimeout` limits TCP dialing and individual RPC network
+interactions. Zero uses `DefaultNetworkTimeout` (10 seconds); negative values
+are rejected. Shorter operation contexts and internal cleanup/keepalive deadlines
+can expire first. This is separate from the total budget for an operation.
 ItemIDs must be nonempty valid UTF-8 without NUL; invalid names are rejected
 without substituting characters or changing the target item.
 

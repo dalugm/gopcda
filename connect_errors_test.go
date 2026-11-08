@@ -161,7 +161,11 @@ func TestConnectPreservesActivationFailureCauses(t *testing.T) {
 						close: closeConn(&serverCloses, serverCleanupErr),
 					}
 					dials := 0
-					dial := func(ctx context.Context, _ string, _ ...dcerpc.Option) (dcerpc.Conn, error) {
+					dial := func(ctx context.Context, _ string, opts ...dcerpc.Option) (dcerpc.Conn, error) {
+						settings := transportSettings(opts)
+						if settings.Timeout != 37*time.Second || settings.Dialer == nil {
+							t.Fatal("activation lost configured transport options")
+						}
 						dials++
 						transportCtx = ctx
 						switch dials {
@@ -182,7 +186,11 @@ func TestConnectPreservesActivationFailureCauses(t *testing.T) {
 					}
 					server, err := connect(
 						setup,
-						ServerConfig{Host: "192.0.2.1", CLSID: opcEnumCLSID},
+						ServerConfig{
+							Host:           "192.0.2.1",
+							CLSID:          opcEnumCLSID,
+							NetworkTimeout: 37 * time.Second,
+						},
 						func(ctx context.Context, cfg ServerConfig) (connection, error) {
 							return activateWithDial(ctx, cfg, iopcServerIID, dial)
 						},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
@@ -14,6 +15,21 @@ import (
 	"github.com/oiweiwei/go-msrpc/ssp/credential"
 	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
+
+// transportOptions applies the same network policy to activation, object and
+// exporter transports. DialContext also observes cancellation during TCP setup;
+// the upstream fallback uses net.DialTimeout without the caller's context.
+func transportOptions(cfg ServerConfig, opts ...dcerpc.Option) []dcerpc.Option {
+	timeout := cfg.NetworkTimeout
+	if timeout == 0 {
+		timeout = DefaultNetworkTimeout
+	}
+	return append(
+		opts,
+		dcerpc.WithTimeout(timeout),
+		dcerpc.WithDialer(&net.Dialer{Timeout: timeout}),
+	)
+}
 
 // opcOp sends generated OPC codecs over the connection and IPID already
 // selected by the session. HRESULT interpretation stays in the adapters so
@@ -113,9 +129,11 @@ func (c *dcomConn) bindObjectInterface(ctx context.Context, iid *uuid.UUID) (dce
 	raw, err := dcerpc.Dial(
 		ctx,
 		c.cfg.Host,
-		dcerpc.WithEndpoint("ncacn_ip_tcp:["+c.objectPort+"]"),
-		dcerpc.WithTargetName(c.cfg.Host),
-		dcerpc.WithMechanism(ssp.NTLM),
+		transportOptions(c.cfg,
+			dcerpc.WithEndpoint("ncacn_ip_tcp:["+c.objectPort+"]"),
+			dcerpc.WithTargetName(c.cfg.Host),
+			dcerpc.WithMechanism(ssp.NTLM),
+		)...,
 	)
 	if err != nil {
 		return nil, err

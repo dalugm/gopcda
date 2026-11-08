@@ -1,10 +1,38 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io"
+	"net"
+	"time"
 
 	opcda "github.com/dalugm/gopcda"
 )
+
+// reportTimeout records observed state without assigning the timeout to a
+// particular layer. Internal RPC or cleanup deadlines can expire while ctx is
+// still active. Diagnostics must not alter the returned error chain.
+func reportTimeout(ctx context.Context, out io.Writer, err error, phase string,
+	elapsed, commandTimeout, networkTimeout time.Duration,
+) {
+	var networkErr net.Error
+	if !errors.Is(err, context.DeadlineExceeded) &&
+		(!errors.As(err, &networkErr) || !networkErr.Timeout()) {
+		return
+	}
+	state := "active"
+	switch ctx.Err() {
+	case context.DeadlineExceeded:
+		state = "deadline_exceeded"
+	case context.Canceled:
+		state = "canceled"
+	}
+	_, _ = fmt.Fprintf(out,
+		"Timeout: phase=%s elapsed=%s context=%s command_timeout=%s network_timeout=%s\n",
+		phase, elapsed.Round(time.Millisecond), state, commandTimeout, networkTimeout)
+}
 
 // formatCommandError adds write outcome details at the CLI boundary. The library
 // remains silent, and run returns its original error chain for programmatic use.

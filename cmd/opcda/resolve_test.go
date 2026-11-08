@@ -16,11 +16,12 @@ func TestResolveCommand(t *testing.T) {
 	for _, configured := range []bool{false, true} {
 		var out, diag bytes.Buffer
 		env := map[string]string{
-			"OPCDA_HOST":     "host",
-			"OPCDA_DOMAIN":   "domain",
-			"OPCDA_USERNAME": "user",
-			"OPCDA_PASSWORD": "test-password",
-			"OPCDA_TIMEOUT":  "2s",
+			"OPCDA_HOST":            "host",
+			"OPCDA_DOMAIN":          "domain",
+			"OPCDA_USERNAME":        "user",
+			"OPCDA_PASSWORD":        "test-password",
+			"OPCDA_TIMEOUT":         "2s",
+			"OPCDA_NETWORK_TIMEOUT": "30s",
 		}
 		if configured {
 			env["OPCDA_CLSID"], env["OPCDA_PROGID"] = "ignored", "Ignored.Server"
@@ -42,6 +43,7 @@ func TestResolveCommand(t *testing.T) {
 					cfg.Password != "test-password" ||
 					cfg.CLSID != "" ||
 					cfg.ProgID != "" ||
+					cfg.NetworkTimeout != 30*time.Second ||
 					progID != "Example.Server" {
 					t.Fatal("incorrect resolution parameters")
 				}

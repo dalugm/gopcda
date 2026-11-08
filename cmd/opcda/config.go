@@ -13,12 +13,13 @@ func loadConfig(
 	getenv func(string) string,
 ) (opcda.ServerConfig, time.Duration, error) {
 	cfg := opcda.ServerConfig{
-		Host:     getenv("OPCDA_HOST"),
-		Domain:   getenv("OPCDA_DOMAIN"),
-		Username: getenv("OPCDA_USERNAME"),
-		Password: getenv("OPCDA_PASSWORD"),
-		CLSID:    getenv("OPCDA_CLSID"),
-		ProgID:   getenv("OPCDA_PROGID"),
+		Host:           getenv("OPCDA_HOST"),
+		Domain:         getenv("OPCDA_DOMAIN"),
+		Username:       getenv("OPCDA_USERNAME"),
+		Password:       getenv("OPCDA_PASSWORD"),
+		CLSID:          getenv("OPCDA_CLSID"),
+		ProgID:         getenv("OPCDA_PROGID"),
+		NetworkTimeout: opcda.DefaultNetworkTimeout,
 	}
 	if command == "resolve" {
 		cfg.CLSID, cfg.ProgID = "", ""
@@ -38,6 +39,15 @@ func loadConfig(
 		timeout, err = time.ParseDuration(value)
 		if err != nil || timeout <= 0 {
 			return cfg, 0, errors.New("OPCDA_TIMEOUT must be a positive duration such as 180s")
+		}
+	}
+	if value := getenv("OPCDA_NETWORK_TIMEOUT"); value != "" {
+		var err error
+		cfg.NetworkTimeout, err = time.ParseDuration(value)
+		if err != nil || cfg.NetworkTimeout <= 0 {
+			return cfg, 0, errors.New(
+				"OPCDA_NETWORK_TIMEOUT must be a positive duration such as 30s",
+			)
 		}
 	}
 	return cfg, timeout, nil

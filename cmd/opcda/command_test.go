@@ -116,7 +116,7 @@ func TestReadFailureClosesAndPrintsNoResult(t *testing.T) {
 	want := errors.New("unknown item")
 	f := &fakeServer{err: want}
 	err := run(context.Background(), []string{"read", "missing"}, func(k string) string {
-		if k == "OPCDA_TIMEOUT" {
+		if k == "OPCDA_TIMEOUT" || k == "OPCDA_NETWORK_TIMEOUT" {
 			return "180s"
 		}
 		return "x"
@@ -143,7 +143,7 @@ func TestFloatWriteCommand(t *testing.T) {
 			args = append(args, kind)
 		}
 		err := run(context.Background(), args, func(k string) string {
-			if k == "OPCDA_TIMEOUT" {
+			if k == "OPCDA_TIMEOUT" || k == "OPCDA_NETWORK_TIMEOUT" {
 				return "180s"
 			}
 			return "x"
@@ -189,7 +189,7 @@ func TestWriteFailureDoesNotRetryOrPrintSuccess(t *testing.T) {
 	want := errors.New("write denied")
 	f := &fakeServer{err: want}
 	err := run(context.Background(), []string{"write", "A", "12.5"}, func(k string) string {
-		if k == "OPCDA_TIMEOUT" {
+		if k == "OPCDA_TIMEOUT" || k == "OPCDA_NETWORK_TIMEOUT" {
 			return "180s"
 		}
 		return "x"

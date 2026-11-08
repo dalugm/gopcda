@@ -39,6 +39,9 @@ func connect(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if cfg.NetworkTimeout < 0 {
+		return nil, errors.New("opcda: network timeout must not be negative")
+	}
 	conn, err := dial(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opcda: connect %s: %w", cfg.Host, err)

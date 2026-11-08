@@ -46,6 +46,9 @@ func resolveProgID(
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if cfg.NetworkTimeout < 0 {
+		return "", errors.New("opcda: network timeout must not be negative")
+	}
 	if strings.TrimSpace(progID) == "" || strings.ContainsRune(progID, 0) ||
 		!utf8.ValidString(progID) {
 		return "", errors.New("invalid ProgID")

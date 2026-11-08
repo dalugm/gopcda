@@ -12,7 +12,7 @@ import (
 	opcda "github.com/dalugm/gopcda"
 )
 
-const usage = "usage: opcda resolve PROGID | status | browse | properties ITEM_ID | read ITEM_ID | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]\nConnection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD\nResolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.\nOptional: OPCDA_TIMEOUT=180s\nWrite types: bool, int8/16/32/64, uint8/16/32/64, float32 (default), float64, string, date, currency, decimal, error, int, uint, empty, null"
+const usage = "usage: opcda resolve PROGID | status | browse | properties ITEM_ID | read ITEM_ID | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]\nConnection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD\nResolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.\nOptional: OPCDA_TIMEOUT=180s (connect + command), OPCDA_NETWORK_TIMEOUT=10s (per network interaction)\nWrite types: bool, int8/16/32/64, uint8/16/32/64, float32 (default), float64, string, date, currency, decimal, error, int, uint, empty, null"
 
 type server interface {
 	GetServerStatus(context.Context) (*opcda.ServerStatus, error)
@@ -79,11 +79,21 @@ func run(
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	started := time.Now()
 	// Diagnostics are best effort; result output errors are returned to the caller.
 	_, _ = fmt.Fprintf(diagnostics, "Connecting to %s (%s)...\n", cfg.Host, args[0])
 	if args[0] == "resolve" {
 		id, err := resolve(ctx, cfg, args[1])
 		if err != nil {
+			reportTimeout(
+				ctx,
+				diagnostics,
+				err,
+				"resolve",
+				time.Since(started),
+				timeout,
+				cfg.NetworkTimeout,
+			)
 			return err
 		}
 		_, err = fmt.Fprintln(out, id)
@@ -91,12 +101,42 @@ func run(
 	}
 	srv, err := dial(ctx, cfg)
 	if err != nil {
+		reportTimeout(
+			ctx,
+			diagnostics,
+			err,
+			"connect",
+			time.Since(started),
+			timeout,
+			cfg.NetworkTimeout,
+		)
 		return err
 	}
+	operationStarted := time.Now()
 	defer func() {
+		reportTimeout(
+			ctx,
+			diagnostics,
+			retErr,
+			args[0],
+			time.Since(operationStarted),
+			timeout,
+			cfg.NetworkTimeout,
+		)
 		cleanup, done := context.WithTimeout(context.Background(), 10*time.Second)
 		defer done()
-		retErr = errors.Join(retErr, srv.Close(cleanup))
+		cleanupStarted := time.Now()
+		closeErr := srv.Close(cleanup)
+		reportTimeout(
+			cleanup,
+			diagnostics,
+			closeErr,
+			"close",
+			time.Since(cleanupStarted),
+			timeout,
+			cfg.NetworkTimeout,
+		)
+		retErr = errors.Join(retErr, closeErr)
 	}()
 	switch args[0] {
 	case "properties":

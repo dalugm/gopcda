@@ -103,9 +103,11 @@ func activateWithDial(
 	)
 
 	epmConn, err := dial(ctx, cfg.Host,
-		dcerpc.WithEndpoint("ncacn_ip_tcp:[135]"),
-		dcerpc.WithSeal(),
-		dcerpc.WithTargetName(cfg.Host),
+		transportOptions(cfg,
+			dcerpc.WithEndpoint("ncacn_ip_tcp:[135]"),
+			dcerpc.WithSeal(),
+			dcerpc.WithTargetName(cfg.Host),
+		)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("dcom: dial epm %s: %w", cfg.Host, setupContextError(setupCtx, err))
@@ -167,9 +169,11 @@ func activateWithDial(
 		return nil, fmt.Errorf("dcom: activation endpoint: %w", err)
 	}
 	serverConn, err := dial(ctx, cfg.Host,
-		dcerpc.WithEndpoint("ncacn_ip_tcp:["+dcomPort+"]"),
-		dcerpc.WithTargetName(cfg.Host),
-		dcerpc.WithMechanism(ssp.NTLM),
+		transportOptions(cfg,
+			dcerpc.WithEndpoint("ncacn_ip_tcp:["+dcomPort+"]"),
+			dcerpc.WithTargetName(cfg.Host),
+			dcerpc.WithMechanism(ssp.NTLM),
+		)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf(

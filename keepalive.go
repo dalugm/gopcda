@@ -101,7 +101,9 @@ func (c *dcomConn) bindObjectExporter(ctx context.Context) (dcerpc.Conn, error) 
 		gssapi.WithMechanismFactory(ssp.NTLM),
 	)
 	conn, err := dcerpc.Dial(auth, c.cfg.Host,
-		dcerpc.WithEndpoint("ncacn_ip_tcp:[135]"), dcerpc.WithMechanism(ssp.NTLM),
+		transportOptions(c.cfg,
+			dcerpc.WithEndpoint("ncacn_ip_tcp:[135]"), dcerpc.WithMechanism(ssp.NTLM),
+		)...,
 	)
 	if err != nil {
 		return nil, err

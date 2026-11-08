@@ -5,12 +5,22 @@
 ## Connection errors
 
 Use `errors.Is(err, context.DeadlineExceeded)` for setup timeouts and
-`errors.As` with `net.Error` for network timeouts. Forwarding a setup deadline
+`errors.As` with `net.Error` for network timeouts. A deadline error can also come
+from an internal RPC deadline while the caller's context is still active; it
+does not by itself identify which timeout expired. Forwarding a setup deadline
 to an independently owned transport may also produce `context.Canceled`;
 the returned error preserves both causes, so check for a deadline first.
 An `io.EOF` during binding is a closed connection, not evidence of a timeout.
 Operation descriptions and underlying errors are preserved; do not classify
 failures by matching error strings.
+
+`ServerConfig.NetworkTimeout` sets the limit for TCP dialing and individual RPC
+network interactions across activation, object interfaces and the object exporter.
+Zero uses `opcda.DefaultNetworkTimeout` (10 seconds); negative durations are
+invalid. For example, set `NetworkTimeout: 30 * time.Second` for slower responses.
+The setting is not a total operation budget: use contexts to bound setup and
+individual calls. Internal cleanup and keepalive deadlines are independent and
+may expire sooner. Increasing the network limit does not extend those deadlines.
 
 The application owns retry policy. Stop retrying when its long-lived task
 context is canceled. A canceled individual call or transport does not by itself
@@ -394,9 +404,10 @@ the names are omitted rather than interpreted as denied access. These are
 server-advertised capabilities, not a guarantee of the current account's permissions.
 
 `resolve PROGID` queries the remote OPCEnum service and prints only the CLSID
-followed by a newline to stdout. It requires `OPCDA_HOST`, uses the same credentials
-and `OPCDA_TIMEOUT`, and ignores `OPCDA_CLSID` and `OPCDA_PROGID`. The target
-OPC DA server is not activated. Diagnostics go to stderr. To reuse the result:
+followed by a newline to stdout. It requires `OPCDA_HOST`, uses the same credentials,
+`OPCDA_TIMEOUT` and `OPCDA_NETWORK_TIMEOUT`, and ignores `OPCDA_CLSID` and
+`OPCDA_PROGID`. The target OPC DA server is not activated. Diagnostics go to stderr.
+To reuse the result:
 
 ```sh
 OPCDA_CLSID="$(go run ./cmd/opcda resolve 'Example.Server.1')" && export OPCDA_CLSID
@@ -420,7 +431,29 @@ should continue using `errors.As` / `errors.Is`, not parsing the error text.
 
 `items.txt` contains one complete ItemID per line. Polling reports the requested
 and revised intervals, read latency, overruns, quality counts, and item failures.
-The default command timeout is 180 seconds; override it with `OPCDA_TIMEOUT=10m`.
+The default command timeout is 180 seconds for connection setup and the command
+together; override it with `OPCDA_TIMEOUT=10m`. `OPCDA_NETWORK_TIMEOUT` separately
+limits TCP dialing and individual RPC network interactions (default `10s`).
+Both environment values must be positive durations. For example:
+
+```sh
+OPCDA_TIMEOUT=180s OPCDA_NETWORK_TIMEOUT=30s go run ./cmd/opcda properties "Pump.Speed"
+```
+
+On a timeout, stderr includes the phase, elapsed time for that phase, current
+phase context state and configured limits, followed by the original error:
+
+```text
+Timeout: phase=properties elapsed=10s context=active command_timeout=3m0s network_timeout=10s
+```
+
+`context=active` means the phase's caller context has not expired or been canceled;
+the timeout may originate inside the RPC or cleanup path. The configured limits
+are diagnostic context, not proof of which one fired. The CLI closes the session
+with a fresh 10-second context; its timeout is reported separately as `phase=close`.
+An operation may also perform its own internal cleanup before returning, which
+is included in that operation's elapsed time. Cancellation and EOF alone are not
+reported as timeouts.
 The tool prints results to stdout and diagnostics to stderr. Libraries embedding
 this package do not need to invoke it.
 
