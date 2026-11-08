@@ -10,7 +10,142 @@ import (
 	"testing/synctest"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
+	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 )
+
+func TestItemAccessConstantsMatchBindings(t *testing.T) {
+	if AccessRead != uint32(binding.Readable) || AccessWrite != uint32(binding.Writeable) {
+		t.Fatalf(
+			"access constants differ from bindings: read=%#x write=%#x",
+			AccessRead,
+			AccessWrite,
+		)
+	}
+}
+
+func TestGroupAddItemsPreservesRegistrationMetadata(t *testing.T) {
+	c, persistent, wire := testPersistent()
+	g := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
+	want := map[string]struct {
+		canonical uint16
+		rights    uint32
+	}{
+		"read only":  {VTR8, AccessRead},
+		"write only": {VTBool, AccessWrite},
+		"array":      {VTArray | VTR4, AccessRead | AccessWrite},
+		"empty":      {VTEmpty, 0},
+		"unknown":    {0x7fff, AccessRead | 0x80000000},
+	}
+	persistent.itemConn = &outcomeBatchConn{
+		batchConn: wire,
+		afterInvoke: func(op dcerpc.Operation, _ int32) error {
+			req := op.(*opcOp).req.(*batchAddRequest)
+			response := &itemmgt.AddItemsResponse{
+				That:   &dcom.ORPCThat{},
+				Count:  uint32(len(req.ids)),
+				Errors: make([]int32, len(req.ids)),
+			}
+			for i, id := range req.ids {
+				metadata := want[id]
+				item := &binding.ItemResult{
+					Server:            req.clients[i],
+					CanonicalDataType: metadata.canonical,
+					AccessRights:      metadata.rights,
+				}
+				if id == "missing" {
+					response.Return = 1 // S_FALSE must preserve successful siblings.
+					response.Errors[i] = -1073479673
+					item.CanonicalDataType, item.AccessRights = VTR8, AccessRead|AccessWrite
+				}
+				response.AddResults = append(response.AddResults, item)
+			}
+			return operationResponse(op, response)
+		},
+	}
+	ids := []string{"read only", "write only", "array", "empty", "unknown", "missing", "read only"}
+	items, err := g.AddItems(t.Context(), ids)
+	if err != nil || len(items) != len(ids) {
+		t.Fatalf("AddItems = %+v, %v", items, err)
+	}
+	for i, item := range items {
+		if item.ItemID != ids[i] {
+			t.Fatalf("item %d ID = %q, want %q", i, item.ItemID, ids[i])
+		}
+		if item.ItemID == "missing" {
+			hr, ok := errors.AsType[*HRESULTError](item.Error)
+			if !ok || hr.Code != 0xc0040007 || item.CanonicalType != 0 || item.AccessRights != 0 ||
+				item.ClientHandle != 0 || item.ServerHandle != 0 {
+				t.Fatalf("invalid failed-item result: %+v", item)
+			}
+			continue
+		}
+		metadata := want[item.ItemID]
+		if item.Error != nil || item.CanonicalType != metadata.canonical ||
+			item.AccessRights != metadata.rights {
+			t.Fatalf("lost registration metadata: %+v", item)
+		}
+	}
+	if items[0].ServerHandle != items[6].ServerHandle || wire.calls.Load() != 1 {
+		t.Fatal("duplicate registration did not reuse its handle")
+	}
+	// Returned metadata is a snapshot; changing it must not corrupt the cache.
+	items[0].CanonicalType, items[0].AccessRights = VTEmpty, AccessWrite
+	again, err := g.AddItems(t.Context(), ids[:5])
+	if err != nil || len(again) != 5 || wire.calls.Load() != 1 {
+		t.Fatalf(
+			"cached registration issued RPC: items=%+v calls=%d err=%v",
+			again,
+			wire.calls.Load(),
+			err,
+		)
+	}
+	for _, item := range again {
+		metadata := want[item.ItemID]
+		if item.Error != nil || item.CanonicalType != metadata.canonical ||
+			item.AccessRights != metadata.rights {
+			t.Fatalf("lost cached metadata: %+v", item)
+		}
+	}
+}
+
+func TestGroupAddItemsPreservesMetadataBeforeBatchFailure(t *testing.T) {
+	c, persistent, wire := testPersistent()
+	g := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
+	persistent.itemConn = &outcomeBatchConn{
+		batchConn: wire,
+		afterInvoke: func(op dcerpc.Operation, call int32) error {
+			if call == 2 {
+				return io.ErrUnexpectedEOF
+			}
+			response := op.(*opcOp).resp.(*batchAddResponse)
+			for i := range response.items {
+				response.items[i].canonical = VTArray | VTR8
+				response.items[i].rights = AccessRead
+			}
+			return nil
+		},
+	}
+	ids := make([]string, maxBatchItems+1)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("Item%04d", i)
+	}
+	items, err := g.AddItems(t.Context(), ids)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || len(items) != len(ids) || wire.calls.Load() != 2 {
+		t.Fatalf("AddItems count=%d calls=%d err=%v", len(items), wire.calls.Load(), err)
+	}
+	for _, item := range items[:maxBatchItems] {
+		if item.Error != nil || item.CanonicalType != VTArray|VTR8 ||
+			item.AccessRights != AccessRead {
+			t.Fatalf("lost completed metadata: %+v", item)
+		}
+	}
+	unconfirmed := items[maxBatchItems]
+	if unconfirmed.Error == nil || unconfirmed.CanonicalType != 0 || unconfirmed.AccessRights != 0 {
+		t.Fatalf("returned unconfirmed metadata: %+v", unconfirmed)
+	}
+}
 
 type itemRemovalConn struct {
 	*batchConn

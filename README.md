@@ -120,6 +120,9 @@ The group owns and reuses registration handles.
 - `Read(ctx, opcda.SourceCache)` reads the server cache;
   `opcda.SourceDevice` requests device values.
 - Check `RevisedUpdateRate()`: the requested group interval may be revised.
+- Successful `AddItems` entries expose `CanonicalType` (a `VT*` code) and
+  `AccessRights` (`AccessRead` / `AccessWrite` bits) from the registration response.
+  These describe server-advertised capabilities, not guaranteed authorization.
 - Polling is not a subscription, and a cache read does not imply a fresh device sample.
 - Use `ReadItems` for a registered subset, `Write` for explicit writes, and
   `RemoveItems` to unregister items without deleting server points.

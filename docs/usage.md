@@ -42,6 +42,10 @@ for _, item := range items {
     if item.Error != nil {
         return fmt.Errorf("add %s: %w", item.ItemID, item.Error)
     }
+    fmt.Printf("%s: canonical type=0x%04X, readable=%t, writable=%t\n",
+        item.ItemID, item.CanonicalType,
+        item.AccessRights&opcda.AccessRead != 0,
+        item.AccessRights&opcda.AccessWrite != 0)
 }
 
 values, err := group.Read(ctx, opcda.SourceCache) // Use SourceDevice to request a device read.
@@ -66,6 +70,13 @@ ordered application queue if write order matters.
 Batches contain at most 1,000 items per RPC; larger requests are split. Duplicate
 ItemIDs and repeated `AddItems` calls reuse existing handles without another RPC.
 The library owns the registration cache; callers do not need a second one.
+Successful entries include the server's `CanonicalType` (a VARTYPE, including
+flags such as `VTArray`) and the raw `AccessRights` bitmask. Check `Item.Error`
+before using handles or metadata. Unknown type codes and access-rights bits are
+preserved. This metadata is a snapshot from registration; repeated `AddItems`
+returns the cached snapshot. Modifying a returned `Item` does not change the
+registration or the server's capabilities.
+
 A requested update interval must be a positive whole number of milliseconds,
 at most 4294967295ms. Fractional milliseconds are rejected instead of truncated.
 The requested interval is not guaranteed:
@@ -122,6 +133,8 @@ if err != nil {
 Access rights returned by `AddItems` are a server hint, not a client-side write
 authorization rule. Explicit writes use the server's current per-item HRESULT;
 cached access rights never suppress a write request.
+The presence of `AccessWrite` does not guarantee that the current account may
+write, and `CanonicalType` does not guarantee that every value can be converted.
 
 Always inspect both the result map and the call error: a nil call error does not
 mean all items succeeded. The map contains every requested ItemID.

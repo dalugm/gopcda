@@ -228,7 +228,7 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				afterInvoke: func(op dcerpc.Operation, _ int32) error {
 					switch response := op.(*opcOp).resp.(type) {
 					case *batchAddResponse:
-						response.items[0].rights = 1
+						response.items[0].rights = AccessRead
 					case *batchWriteResponse:
 						if test.transport != nil {
 							return test.transport
@@ -245,6 +245,9 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 			items, err := c.addItems(t.Context(), 1, []string{"A"})
 			if err != nil || len(items) != 1 || items[0].Error != nil {
 				t.Fatalf("registering item: %v, %v", items, err)
+			}
+			if items[0].AccessRights != AccessRead {
+				t.Fatalf("lost server access rights hint: %+v", items[0])
 			}
 			before := wire.calls.Load()
 			result, err := c.write(t.Context(), 1, map[string]any{"A": float32(1)})

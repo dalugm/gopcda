@@ -14,18 +14,31 @@ type Group struct {
 	id           int // Session-local identity; never reused for another group.
 }
 
-// Item represents an OPC DA item within a group.
+// Access rights reported by an OPC DA server. Combine these bits to describe
+// an item that supports both reading and writing.
+const (
+	AccessRead  uint32 = 0x01
+	AccessWrite uint32 = 0x02
+)
+
+// Item represents an OPC DA item within a group. Handles and metadata are valid
+// only when Error is nil. Metadata reflects the successful AddItems response;
+// repeated registration returns the cached metadata without querying the server.
 type Item struct {
-	Error        error `json:"-"` // Per-item AddItems failure; handles are valid only when nil.
-	ItemID       string
-	ClientHandle int
-	ServerHandle int
-	group        *Group
+	Error         error `json:"-"` // Per-item AddItems failure.
+	ItemID        string
+	ClientHandle  int
+	ServerHandle  int
+	CanonicalType uint16 // Server-declared VARTYPE; use the VT constants to interpret it.
+	AccessRights  uint32 // Server-declared bitmask of AccessRead and AccessWrite; unknown bits are preserved.
+	group         *Group
 }
 
 // AddItems adds items to this group.
 // AddItems returns one entry per requested ItemID. Item.Error carries per-item
 // failure; successful entries are retained even if a later RPC batch fails.
+// AccessRights describes server-advertised capabilities, not an authorization
+// guarantee. Read and Write responses determine whether an operation succeeds.
 func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error) {
 	ctx, done := g.server.operationContext(ctx)
 	defer done()

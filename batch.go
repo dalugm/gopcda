@@ -94,7 +94,10 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 }
 
 func publicItem(id string, v registeredItem) *Item {
-	return &Item{ItemID: id, ClientHandle: int(v.client), ServerHandle: int(v.handle)}
+	return &Item{
+		ItemID: id, ClientHandle: int(v.client), ServerHandle: int(v.handle),
+		CanonicalType: v.canonical, AccessRights: v.rights,
+	}
 }
 
 func (c *dcomConn) read(
