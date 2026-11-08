@@ -35,9 +35,6 @@ func (c *dcomConn) beginObjectOperation() error {
 }
 
 func (c *dcomConn) closeContext(ctx context.Context) error {
-	if c.rpcCancel != nil {
-		defer c.rpcCancel()
-	}
 	c.groupsMu.Lock()
 	if c.closed {
 		c.groupsMu.Unlock()
@@ -45,29 +42,32 @@ func (c *dcomConn) closeContext(ctx context.Context) error {
 	}
 	c.closed = true
 	c.groupsMu.Unlock()
-	done := make(chan struct{})
-	go func() { c.groupOps.Wait(); close(done) }()
+	// One worker owns teardown even if the caller stops waiting. Canceling the
+	// transport lifetime interrupts in-flight RPCs but does not close their sockets.
+	done := make(chan error, 1)
+	go func() { done <- c.closeResources(ctx) }()
 	select {
-	case <-done:
+	case err := <-done:
+		return err
 	case <-ctx.Done():
-		// Creation observes rpcCancel. Finish local teardown once it unwinds.
-		go func() {
-			<-done
-			cleanup, cancel := cleanupContext()
-			defer cancel()
-			_ = c.stopKeepalive(cleanup)
-			if c.serverConn != nil {
-				_ = c.serverConn.Close(cleanup)
-			}
-		}()
+		if c.rpcCancel != nil {
+			c.rpcCancel()
+		}
 		return ctx.Err()
 	}
+}
+
+func (c *dcomConn) closeResources(ctx context.Context) error {
+	if c.rpcCancel != nil {
+		defer c.rpcCancel()
+	}
+	c.groupOps.Wait()
 	var errs []error
 	c.groupsMu.Lock()
-	ids := make([]int, 0, len(c.groups))
-	activeHandles := make(map[int]bool, len(c.groups))
-	for id, g := range c.groups {
-		ids = append(ids, id)
+	groups := c.groups
+	c.groups = nil
+	activeHandles := make(map[int]bool, len(groups))
+	for _, g := range groups {
 		activeHandles[g.handle] = true
 	}
 	pending := make([]int, 0, len(c.pendingRemovals))
@@ -82,15 +82,20 @@ func (c *dcomConn) closeContext(ctx context.Context) error {
 	for _, h := range pending {
 		errs = append(errs, c.removeRemoteGroup(ctx, h))
 	}
-	for _, id := range ids {
-		errs = append(errs, c.removeGroupInternal(ctx, id))
+	for _, g := range groups {
+		// Calls admitted before Close may still own the gate. Teardown must wait
+		// for them even after ctx expires, then close every transport exactly once.
+		<-g.gate
+		g.closed = true
+		errs = append(errs, c.disposeGroup(ctx, g, true))
+		g.release()
 	}
 	errs = append(errs, c.releaseServerReference(ctx))
 	errs = append(errs, c.stopKeepalive(ctx))
 	if c.serverConn != nil {
 		errs = append(errs, c.serverConn.Close(ctx))
 	}
-	return errors.Join(errs...)
+	return errors.Join(ctx.Err(), errors.Join(errs...))
 }
 
 // releaseServerReference runs once during teardown, after group cleanup. A failed

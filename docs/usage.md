@@ -176,6 +176,10 @@ if errors.Is(err, opcda.ErrWriteOutcomeUnknown) {
 Transport errors retain their causes. Context cancellation and deadline errors
 remain available through `errors.Is`. Concurrent `Close` callers wait for the same
 cleanup, can cancel their own wait, and receive the original cleanup result.
+If the first caller's cleanup context is canceled or expires, `Close` returns its
+context error and local connection teardown continues after in-flight operations unwind.
+Remote cleanup may be incomplete. Later `Close` calls return the original result
+without restarting cleanup or replaying remote reference releases.
 
 `Item.Error` and `ReadResult.Error` are per-item errors. These error fields are
 excluded from JSON; applications should explicitly encode the error details they

@@ -122,7 +122,10 @@ func (s *Server) operationError(ctx context.Context) error {
 // Close cancels pending group calls and releases groups, activated server
 // references, ping sets and RPC connections. It reports cleanup errors and is
 // idempotent. Use a fresh context with a timeout for cleanup if the operation's
-// context has been canceled.
+// context has been canceled. If ctx is canceled or expires, Close returns its error
+// while local connection teardown continues after in-flight operations unwind.
+// Remote cleanup may be incomplete; subsequent calls return the original result
+// without retrying.
 func (s *Server) Close(ctx context.Context) error {
 	s.mu.Lock()
 	if s.closed {

@@ -180,6 +180,9 @@ DATE timezone semantics and CLI input formats.
 - Calls within a group are serialized, without a FIFO guarantee. The caller owns
   scheduling, logging, secret storage, and reconnection.
 - Always close sessions; `Close(ctx)` reports cleanup failures.
+  If its context is canceled or expires, local connection teardown continues in
+  the background; remote cleanup may be incomplete, and repeated `Close` calls
+  do not retry it.
 
 ## Limitations
 
