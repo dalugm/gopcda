@@ -17,6 +17,8 @@ import (
 // quality is returned unchanged: callers must check QualityIsGood(result.Quality).
 // Standard scalar, Array and BYREF Variant values are supported; unsupported
 // VARIANT types return an error. No point values are written.
+// If the read succeeds but cleanup fails, the result is returned with the error.
+// A non-nil result retains the observed value, quality and timestamp.
 func (s *Server) ReadItem(ctx context.Context, itemID string) (*ReadResult, error) {
 	if err := validateItemID(itemID); err != nil {
 		return nil, err
@@ -28,16 +30,25 @@ func (s *Server) ReadItem(ctx context.Context, itemID string) (*ReadResult, erro
 	}
 	value, err := s.conn.readItem(ctx, itemID)
 	if err != nil {
-		return nil, fmt.Errorf("opcda: read %q: %w", itemID, err)
+		return value, fmt.Errorf("opcda: read %q: %w", itemID, err)
 	}
 	return value, nil
 }
 
 func (c *dcomConn) readItem(ctx context.Context, id string) (*ReadResult, error) {
+	return c.readItemWithBind(ctx, id, c.bindObjectInterface)
+}
+
+func (c *dcomConn) readItemWithBind(
+	ctx context.Context,
+	id string,
+	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+) (*ReadResult, error) {
 	var value *ReadResult
 	err := c.withSingleItem(
 		ctx,
 		id,
+		bind,
 		func(conn dcerpc.Conn, ipid *dcom.IPID, item *addOneResponse) error {
 			response := &readOneResponse{}
 			if err := conn.Invoke(
@@ -57,15 +68,13 @@ func (c *dcomConn) readItem(ctx context.Context, id string) (*ReadResult, error)
 			return err
 		},
 	)
-	if err != nil {
-		return nil, err
-	}
-	return value, nil
+	return value, err
 }
 
 func (c *dcomConn) withSingleItem(
 	ctx context.Context,
 	id string,
+	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
 	action func(dcerpc.Conn, *dcom.IPID, *addOneResponse) error,
 ) (retErr error) {
 	if err := c.beginObjectOperation(); err != nil {
@@ -82,7 +91,7 @@ func (c *dcomConn) withSingleItem(
 		ctx,
 		c.rpcCtx,
 		func(bindCtx context.Context) (dcerpc.Conn, error) {
-			return c.bindObjectInterface(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
+			return bind(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
 		},
 	)
 	if err != nil {
@@ -159,7 +168,7 @@ func (c *dcomConn) withSingleItem(
 			PublicReferencesCount: itemRef.PublicReferencesCount,
 		},
 	)
-	itemConn, err := c.bindObjectInterface(ctx, iopcItemMgtIID.GUID().UUID())
+	itemConn, err := bind(ctx, iopcItemMgtIID.GUID().UUID())
 	if err != nil {
 		return fmt.Errorf("bind IOPCItemMgt: %w", err)
 	}
@@ -210,7 +219,7 @@ func (c *dcomConn) withSingleItem(
 			PublicReferencesCount: q.Std.PublicReferencesCount,
 		},
 	)
-	syncConn, err := c.bindObjectInterface(ctx, iopcSyncIOIID.GUID().UUID())
+	syncConn, err := bind(ctx, iopcSyncIOIID.GUID().UUID())
 	if err != nil {
 		return fmt.Errorf("bind IOPCSyncIO: %w", err)
 	}

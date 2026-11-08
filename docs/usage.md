@@ -185,6 +185,15 @@ calling application.
 - `server.GetServerStatus(ctx)` queries server status with a per-call deadline.
 - `server.BrowseItemIDs(ctx)` returns sorted, unique DA2 flat browse results.
 - `server.ReadItem(ctx, itemID)` performs one synchronous device read using a temporary group.
+- `server.ItemProperties(ctx, itemID)` reads advertised properties without creating a group.
+
+`ReadItem` and `ItemProperties` return completed results alongside any subsequent
+cleanup error. Inspect a non-nil result before returning or logging the error;
+keep the original quality/timestamp and check each property's `Error` before using
+its value. For properties, a non-nil empty slice means the query completed and
+the server advertised no properties. A failed read returns a nil result.
+The CLI prints completed results even when cleanup fails, then reports the error
+and exits with a nonzero status.
 
 Browse results and value ItemIDs depend on the server. Some servers require a
 property suffix such as `.VALUE`; the library does not append or infer suffixes.

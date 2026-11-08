@@ -101,10 +101,10 @@ func run(
 	switch args[0] {
 	case "properties":
 		properties, err := srv.ItemProperties(ctx, args[1])
-		if err != nil {
+		if err != nil && properties == nil {
 			return err
 		}
-		return printProperties(out, args[1], properties)
+		return errors.Join(err, printProperties(out, args[1], properties))
 	case "poll":
 		g, err := srv.AddGroup(ctx, "", poll.interval, 0)
 		if err != nil {
@@ -152,10 +152,10 @@ func run(
 		}{args[1], writeValue, fmt.Sprintf("%T", writeValue), true})
 	case "read":
 		result, err := srv.ReadItem(ctx, args[1])
-		if err != nil {
+		if err != nil && result == nil {
 			return err
 		}
-		return printResult(out, result)
+		return errors.Join(err, printResult(out, result))
 	}
 	return nil
 }

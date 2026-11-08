@@ -25,6 +25,8 @@ exit status; interface or transport failures are reported on stderr. Property
 values use the same conversions as `ReadItem`. Known unsupported values are
 reported per property; malformed or unknown wire types can fail the containing
 RPC. The server may omit optional metadata entirely.
+If a read completes but resource cleanup fails, `read` and `properties` still
+print the results, report the cleanup error on stderr and exit unsuccessfully.
 
 Early-stage library: the API may change. **Synchronous operations only;
 subscriptions and automatic reconnection are not implemented.**
@@ -89,14 +91,14 @@ func run() (err error) {
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
     value, err := server.ReadItem(ctx, "Pump.Speed")
-    if err != nil {
+    if value == nil {
         return err
     }
     if !opcda.QualityIsGood(value.Quality) {
-        return fmt.Errorf("item quality is 0x%04X", uint16(value.Quality))
+        return errors.Join(err, fmt.Errorf("item quality is 0x%04X", uint16(value.Quality)))
     }
     fmt.Printf("%s = %v (%T)\n", value.ItemID, value.Value, value.Value)
-    return nil
+    return err // Preserve a cleanup error even when a value was read.
 }
 ```
 
@@ -165,6 +167,9 @@ DATE timezone semantics and CLI input formats.
 ## Important contracts
 
 - Inspect both operation errors and per-item results: batches can partially succeed.
+- `ReadItem` and `ItemProperties` retain completed results alongside cleanup errors.
+  A non-nil result is available for inspection even when the operation returns an
+  error; property values still require checking each `ItemProperty.Error`.
 - Preserve quality and server timestamps. RPC success does not imply Good quality.
   Use `QualityIsGood` and `QualityDescription` when interpreting samples.
 - Writes are never automatically retried. Distinguish `ErrWriteNotAttempted` from

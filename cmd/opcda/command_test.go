@@ -30,12 +30,15 @@ func (f *fakeServer) BrowseItemIDs(context.Context) ([]string, error) {
 
 func (f *fakeServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, error) {
 	f.id = id
+	if f.err != nil {
+		return nil, f.err
+	}
 	return &opcda.ReadResult{
 		ItemID:            id,
 		Value:             float32(12.5),
 		Quality:           0x18,
 		SourceTimestampMs: 1000,
-	}, f.err
+	}, nil
 }
 
 func TestCommands(t *testing.T) {

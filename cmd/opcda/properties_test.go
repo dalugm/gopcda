@@ -116,3 +116,55 @@ func TestPropertiesCommandConnects(t *testing.T) {
 		t.Fatalf("properties did not reach connection: %v", err)
 	}
 }
+
+func TestPropertiesCommandKeepsResultsOnCleanupFailure(t *testing.T) {
+	cleanupErr := errors.New("release interface failed")
+	propertyErr := errors.New("property unavailable")
+	for _, tt := range []struct {
+		name       string
+		properties []opcda.ItemProperty
+	}{
+		{name: "read failed"},
+		{name: "empty result", properties: []opcda.ItemProperty{}},
+		{name: "partial property failure", properties: []opcda.ItemProperty{
+			{ID: 101, Name: "Item Description", DataType: opcda.VTBSTR, Value: "Pump speed"},
+			{ID: 100, Name: "EU Units", DataType: opcda.VTBSTR, Error: propertyErr},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &propertyServer{fakeServer: fakeServer{err: cleanupErr}, properties: tt.properties}
+			var out, diag bytes.Buffer
+			err := run(t.Context(), []string{"properties", "Pump.Value"}, func(k string) string {
+				return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+			}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
+			if !errors.Is(err, cleanupErr) || !f.closed {
+				t.Fatalf("error=%v closed=%v", err, f.closed)
+			}
+			if tt.properties == nil {
+				if out.Len() != 0 {
+					t.Fatalf("printed failed query: %s", out.String())
+				}
+				return
+			}
+			var result struct {
+				ItemID            string
+				DescriptionStatus string
+				Properties        []propertyOutput
+			}
+			if decodeErr := json.Unmarshal(out.Bytes(), &result); decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+			if result.ItemID != "Pump.Value" || len(result.Properties) != len(tt.properties) {
+				t.Fatalf("lost properties: %+v", result)
+			}
+			if len(tt.properties) == 0 {
+				if result.DescriptionStatus != "notProvided" {
+					t.Fatalf("lost empty query: %+v", result)
+				}
+			} else if result.DescriptionStatus != "available" || result.Properties[0].Value != "Pump speed" ||
+				result.Properties[1].Error == "" || !errors.Is(err, propertyErr) {
+				t.Fatalf("lost property value or error: %+v, %v", result, err)
+			}
+		})
+	}
+}

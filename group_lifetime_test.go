@@ -49,7 +49,9 @@ func TestServerCloseCancelsPublicGroupRemoval(t *testing.T) {
 		default:
 			t.Error("Server.Close did not cancel Group.Remove")
 			cancel()
-			<-removed
+			if err := <-removed; !errors.Is(err, context.Canceled) {
+				t.Fatalf("Remove error after cancellation = %v", err)
+			}
 		}
 	})
 }

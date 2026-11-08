@@ -41,6 +41,7 @@ func (c *dcomConn) writeItem(ctx context.Context, id string, value any) error {
 	err = c.withSingleItem(
 		ctx,
 		id,
+		c.bindObjectInterface,
 		func(conn dcerpc.Conn, ipid *dcom.IPID, item *addOneResponse) error {
 			if err := writeSingleValue(ctx, conn, ipid, item, v); err != nil {
 				return err

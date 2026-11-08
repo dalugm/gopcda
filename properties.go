@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
@@ -31,6 +32,9 @@ type ItemProperty struct {
 // Missing properties are absent from the slice; an empty description is a
 // successful string value. Unsupported value types have per-property errors.
 // Interface, transport and malformed-response failures are returned separately.
+// If the query succeeds but cleanup fails, the results are returned with the error.
+// A non-nil slice, even if empty, means the query completed; inspect each Error
+// before using that property's Value.
 func (s *Server) ItemProperties(ctx context.Context, id string) ([]ItemProperty, error) {
 	if err := validateItemID(id); err != nil {
 		return nil, err
@@ -42,12 +46,20 @@ func (s *Server) ItemProperties(ctx context.Context, id string) ([]ItemProperty,
 	}
 	result, err := s.conn.itemProperties(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("opcda: properties %q: %w", id, err)
+		return result, fmt.Errorf("opcda: properties %q: %w", id, err)
 	}
 	return result, nil
 }
 
-func (c *dcomConn) itemProperties(ctx context.Context, id string) (_ []ItemProperty, retErr error) {
+func (c *dcomConn) itemProperties(ctx context.Context, id string) ([]ItemProperty, error) {
+	return c.itemPropertiesWithBind(ctx, id, c.bindObjectInterface)
+}
+
+func (c *dcomConn) itemPropertiesWithBind(
+	ctx context.Context,
+	id string,
+	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+) (_ []ItemProperty, retErr error) {
 	if err := c.beginObjectOperation(); err != nil {
 		return nil, err
 	}
@@ -60,7 +72,7 @@ func (c *dcomConn) itemProperties(ctx context.Context, id string) (_ []ItemPrope
 	}
 	remoteConn, cancelRemote, err := bindCleanupTransport(
 		ctx, c.rpcCtx, func(bindCtx context.Context) (dcerpc.Conn, error) {
-			return c.bindObjectInterface(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
+			return bind(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
 		},
 	)
 	if err != nil {
@@ -122,7 +134,7 @@ func (c *dcomConn) itemProperties(ctx context.Context, id string) (_ []ItemPrope
 	if result.Std.OXID != c.serverOXID {
 		return nil, errors.New("IOPCItemProperties uses a different object exporter")
 	}
-	conn, err := c.bindObjectInterface(ctx, props.ItemPropertiesSyntaxUUID)
+	conn, err := bind(ctx, props.ItemPropertiesSyntaxUUID)
 	if err != nil {
 		return nil, fmt.Errorf("bind IOPCItemProperties: %w", err)
 	}
