@@ -40,12 +40,9 @@ func parsePoll(args []string) (*pollConfig, error) {
 	}
 	source := opcda.SourceCache
 	if len(args) == 5 {
-		switch args[4] {
-		case "cache":
-		case "device":
-			source = opcda.SourceDevice
-		default:
-			return nil, errors.New("poll source must be cache or device")
+		source, err = parseReadSource(args[4])
+		if err != nil {
+			return nil, fmt.Errorf("poll: %w", err)
 		}
 	}
 	data, err := os.ReadFile(args[1])
@@ -105,9 +102,9 @@ func runPoll(
 	)
 	ticker := time.NewTicker(cfg.interval)
 	defer ticker.Stop()
-	durations := make([]float64, 0, cfg.cycles)
+	var durations []float64
 	missed := 0
-	good, bad, failed := 0, 0, 0
+	var good, bad, uncertain, reserved, failed int
 	firstError := ""
 	for i := 0; i < cfg.cycles; i++ {
 		if i > 0 {
@@ -136,10 +133,17 @@ func runPoll(
 				if firstError == "" {
 					firstError = v.ItemID + ": " + v.Error.Error()
 				}
-			} else if opcda.QualityIsGood(v.Quality) {
+				continue
+			}
+			switch qualityClass(v.Quality) {
+			case "good":
 				good++
-			} else {
+			case "bad":
 				bad++
+			case "uncertain":
+				uncertain++
+			default:
+				reserved++
 			}
 		}
 	}
@@ -160,7 +164,9 @@ func runPoll(
 		DeadlineMisses int     `json:"deadlineMisses"`
 		Good           int     `json:"goodSamples"`
 		Bad            int     `json:"badQualitySamples"`
+		Uncertain      int     `json:"uncertainQualitySamples"`
+		Reserved       int     `json:"reservedQualitySamples"`
 		Failed         int     `json:"failedSamples"`
 		FirstError     string  `json:"firstError,omitempty"`
-	}{len(items), cfg.cycles, cfg.interval.Milliseconds(), group.RevisedUpdateRate().Milliseconds(), cfg.source == opcda.SourceCache, sum / float64(len(durations)), durations[(len(durations)*95+99)/100-1], durations[len(durations)-1], missed, good, bad, failed, firstError})
+	}{len(items), cfg.cycles, cfg.interval.Milliseconds(), group.RevisedUpdateRate().Milliseconds(), cfg.source == opcda.SourceCache, sum / float64(len(durations)), durations[(len(durations)*95+99)/100-1], durations[len(durations)-1], missed, good, bad, uncertain, reserved, failed, firstError})
 }

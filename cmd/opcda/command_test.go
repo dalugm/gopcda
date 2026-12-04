@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -13,18 +14,21 @@ import (
 )
 
 type fakeServer struct {
-	written any
-	writes  int
-	closed  bool
-	id      string
-	err     error
+	written  any
+	writes   int
+	closed   bool
+	id       string
+	filter   string
+	err      error
+	closeErr error
 }
 
 func (f *fakeServer) GetServerStatus(context.Context) (*opcda.ServerStatus, error) {
 	return &opcda.ServerStatus{VendorInfo: "SUPCON"}, f.err
 }
 
-func (f *fakeServer) BrowseItemIDs(context.Context) ([]string, error) {
+func (f *fakeServer) BrowseItemIDsFiltered(_ context.Context, filter string) ([]string, error) {
+	f.filter = filter
 	return []string{"A", "B"}, f.err
 }
 
@@ -42,7 +46,7 @@ func (f *fakeServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, 
 }
 
 func TestCommands(t *testing.T) {
-	for _, args := range [][]string{{"status"}, {"browse"}, {"read", "13HAD10CT_AVE.VALUE"}} {
+	for _, args := range [][]string{{"status"}, {"browse"}, {"browse", "--filter", "Pump.*"}, {"read", "13HAD10CT_AVE.VALUE"}} {
 		var out, diag bytes.Buffer
 		f := &fakeServer{}
 		err := run(
@@ -68,7 +72,12 @@ func TestCommands(t *testing.T) {
 				t.Fatal(out.String())
 			}
 		case "browse":
-			if out.String() != "A\nB\n" || !strings.Contains(diag.String(), "2 unique") {
+			wantFilter := ""
+			if len(args) == 3 {
+				wantFilter = args[2]
+			}
+			if f.filter != wantFilter || out.String() != "A\nB\n" ||
+				!strings.Contains(diag.String(), "2 unique") {
 				t.Fatal(out.String(), diag.String())
 			}
 		case "read":
@@ -82,6 +91,24 @@ func TestCommands(t *testing.T) {
 				value["timestamp"] != "1970-01-01T00:00:01Z" {
 				t.Fatal(value)
 			}
+		}
+	}
+}
+
+func TestReadAndBrowseRejectInvalidOptionsBeforeConnecting(t *testing.T) {
+	for _, args := range [][]string{
+		{"read", "--source", "invalid", "A"},
+		{"read", "--source", "cache"},
+		{"browse", "--filter"},
+		{"browse", "--filter", "Pump.*", "unexpected"},
+	} {
+		err := run(t.Context(), args, func(string) string { return "configured" }, &bytes.Buffer{},
+			&bytes.Buffer{}, func(context.Context, opcda.ServerConfig) (server, error) {
+				t.Fatalf("connected for invalid arguments: %v", args)
+				return nil, nil
+			}, nil)
+		if err == nil {
+			t.Fatalf("accepted %v", args)
 		}
 	}
 }
@@ -204,11 +231,11 @@ func (f *fakeServer) AddGroup(
 	string,
 	time.Duration,
 	float32,
-) (*opcda.Group, error) {
+) (commandGroup, error) {
 	return nil, errors.New("not expected in this test")
 }
 
-func (f *fakeServer) Close(context.Context) error { f.closed = true; return nil }
+func (f *fakeServer) Close(context.Context) error { f.closed = true; return f.closeErr }
 
 type blockedStatusServer struct{ fakeServer }
 
@@ -227,5 +254,29 @@ func TestStatusUsesCommandDeadline(t *testing.T) {
 	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return s, nil }, nil)
 	if !errors.Is(err, context.DeadlineExceeded) || !s.closed || out.Len() != 0 {
 		t.Fatal(err, s.closed, out.String())
+	}
+}
+
+func TestWriteCommandPreservesAcknowledgementAfterLocalFailure(t *testing.T) {
+	closeErr := errors.New("session cleanup failed")
+	for _, tt := range []struct {
+		name                string
+		out                 io.Writer
+		outputErr, closeErr error
+	}{
+		{"confirmation output", failingOutput{}, io.ErrClosedPipe, nil},
+		{"session close", io.Discard, nil, closeErr},
+		{"both", failingOutput{}, io.ErrClosedPipe, closeErr},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := &fakeServer{closeErr: tt.closeErr}
+			err := run(t.Context(), []string{"write", "A", "1"}, func(k string) string {
+				return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+			}, tt.out, io.Discard, func(context.Context, opcda.ServerConfig) (server, error) { return srv, nil }, nil)
+			if !errors.Is(err, opcda.ErrWriteAcknowledged) || srv.writes != 1 || !srv.closed ||
+				(tt.outputErr != nil && !errors.Is(err, tt.outputErr)) || (tt.closeErr != nil && !errors.Is(err, tt.closeErr)) {
+				t.Fatalf("result=%v, writes=%d, closed=%t", err, srv.writes, srv.closed)
+			}
+		})
 	}
 }

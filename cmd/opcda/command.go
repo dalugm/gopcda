@@ -5,24 +5,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	opcda "github.com/dalugm/gopcda"
 )
 
-const usage = "usage: opcda resolve PROGID | status | browse | properties ITEM_ID | read ITEM_ID | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]\nConnection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD\nResolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.\nOptional: OPCDA_TIMEOUT=180s (connect + command), OPCDA_NETWORK_TIMEOUT=10s (per network interaction)\nWrite types: bool, int8/16/32/64, uint8/16/32/64, float32 (default), float64, string, date, currency, decimal, error, int, uint, empty, null"
+const usage = "usage: opcda resolve PROGID | status | browse [--filter PATTERN] | properties ITEM_ID | read [--source cache|device] ITEM_ID... | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]\nConnection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD\nResolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.\nRead source defaults to device. Browse filter syntax depends on the server.\nOptional: OPCDA_TIMEOUT=180s (connect + command), OPCDA_NETWORK_TIMEOUT=10s (per network interaction)\nWrite types: bool, int8/16/32/64, uint8/16/32/64, float32 (default), float64, string, date, currency, decimal, error, int, uint, empty, null"
 
 type server interface {
 	GetServerStatus(context.Context) (*opcda.ServerStatus, error)
-	BrowseItemIDs(context.Context) ([]string, error)
+	BrowseItemIDsFiltered(context.Context, string) ([]string, error)
 	ItemProperties(context.Context, string) ([]opcda.ItemProperty, error)
 	ReadItem(context.Context, string) (*opcda.ReadResult, error)
 	WriteItem(context.Context, string, any) error
-	AddGroup(context.Context, string, time.Duration, float32) (*opcda.Group, error)
+	AddGroup(context.Context, string, time.Duration, float32) (commandGroup, error)
 	Close(context.Context) error
 }
+
+type commandGroup interface {
+	pollingGroup
+	ReadItems(context.Context, []string, opcda.ReadSource) ([]opcda.ReadResult, error)
+}
+
 type connector func(context.Context, opcda.ServerConfig) (server, error)
 
 func run(
@@ -42,12 +50,39 @@ func run(
 	}
 	var writeValue any
 	var poll *pollConfig
+	var filter string
+	readSource := opcda.SourceDevice
+	params := args[1:]
+	if args[0] == "browse" || args[0] == "read" {
+		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		if args[0] == "browse" {
+			flags.StringVar(&filter, "filter", "", "server-specific browse filter")
+		} else {
+			flags.Func("source", "read source (cache or device)", func(value string) error {
+				var err error
+				readSource, err = parseReadSource(value)
+				return err
+			})
+		}
+		if err := flags.Parse(params); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				_, err = fmt.Fprintln(out, usage)
+			}
+			return err
+		}
+		params = flags.Args()
+	}
 	switch args[0] {
 	case "status", "browse":
-		if len(args) != 1 {
+		if len(params) != 0 {
 			return fmt.Errorf("%s", usage)
 		}
-	case "read", "resolve", "properties":
+	case "read":
+		if len(params) == 0 || slices.Contains(params, "") {
+			return fmt.Errorf("%s", usage)
+		}
+	case "resolve", "properties":
 		if len(args) != 2 || args[1] == "" {
 			return fmt.Errorf("%s", usage)
 		}
@@ -112,6 +147,7 @@ func run(
 		)
 		return err
 	}
+	writeAcknowledged := false
 	operationStarted := time.Now()
 	defer func() {
 		reportTimeout(
@@ -136,7 +172,12 @@ func run(
 			timeout,
 			cfg.NetworkTimeout,
 		)
-		retErr = errors.Join(retErr, closeErr)
+		if closeErr != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("close session: %w", closeErr))
+		}
+		if writeAcknowledged && retErr != nil {
+			retErr = errors.Join(opcda.ErrWriteAcknowledged, retErr)
+		}
 	}()
 	switch args[0] {
 	case "properties":
@@ -165,7 +206,7 @@ func run(
 		)
 		return err
 	case "browse":
-		ids, err := srv.BrowseItemIDs(ctx)
+		ids, err := srv.BrowseItemIDsFiltered(ctx, filter)
 		if err != nil {
 			return err
 		}
@@ -184,18 +225,19 @@ func run(
 		if err := srv.WriteItem(ctx, args[1], writeValue); err != nil {
 			return err
 		}
-		return json.NewEncoder(out).Encode(struct {
+		writeAcknowledged = true
+		err := json.NewEncoder(out).Encode(struct {
 			ItemID       string `json:"itemId"`
 			Value        any    `json:"value"`
 			Type         string `json:"type"`
 			Acknowledged bool   `json:"acknowledged"`
 		}{args[1], writeValue, fmt.Sprintf("%T", writeValue), true})
-	case "read":
-		result, err := srv.ReadItem(ctx, args[1])
-		if err != nil && result == nil {
-			return err
+		if err != nil {
+			return fmt.Errorf("output write confirmation: %w", err)
 		}
-		return errors.Join(err, printResult(out, result))
+		return nil
+	case "read":
+		return runRead(ctx, srv, params, readSource, out)
 	}
 	return nil
 }

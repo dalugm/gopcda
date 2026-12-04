@@ -34,10 +34,6 @@ func TestCommandErrorDetails(t *testing.T) {
 			}
 		})
 	}
-	got := formatCommandError("write", unknownID)
-	if !strings.Contains(got, "Write not attempted: item registration failed") {
-		t.Fatal(got)
-	}
 }
 
 func TestCommandErrorFallback(t *testing.T) {

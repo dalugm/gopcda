@@ -1,39 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"strconv"
-	"time"
 
 	opcda "github.com/dalugm/gopcda"
 )
-
-func printResult(out io.Writer, r *opcda.ReadResult) error {
-	encoder := json.NewEncoder(out)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(struct {
-		ItemID             string `json:"itemId"`
-		Value              any    `json:"value"`
-		Type               string `json:"type"`
-		Quality            string `json:"quality"`
-		QualityClass       string `json:"qualityClass"`
-		QualityDescription string `json:"qualityDescription"`
-		Timestamp          string `json:"timestamp"`
-		TimestampMs        int64  `json:"timestampMs"`
-	}{
-		ItemID:             r.ItemID,
-		Value:              r.Value,
-		Type:               fmt.Sprintf("%T", r.Value),
-		Quality:            fmt.Sprintf("0x%04X", uint16(r.Quality)),
-		QualityClass:       qualityClass(r.Quality),
-		QualityDescription: opcda.QualityDescription(r.Quality),
-		Timestamp:          time.UnixMilli(r.SourceTimestampMs).UTC().Format(time.RFC3339Nano),
-		TimestampMs:        r.SourceTimestampMs,
-	})
-}
 
 func qualityClass(q int16) string {
 	switch {

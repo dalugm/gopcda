@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"math"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 )
 
 type fakePollingGroup struct {
+	results []opcda.ReadResult
 	reads   int
 	removed bool
 	fail    error
@@ -24,6 +27,9 @@ func (g *fakePollingGroup) AddItems(context.Context, []string) ([]*opcda.Item, e
 
 func (g *fakePollingGroup) Read(context.Context, opcda.ReadSource) ([]opcda.ReadResult, error) {
 	g.reads++
+	if g.results != nil {
+		return g.results, g.fail
+	}
 	return []opcda.ReadResult{{ItemID: "A", Quality: 0xc0}}, g.fail
 }
 func (g *fakePollingGroup) Remove(context.Context) error     { g.removed = true; return nil }
@@ -55,11 +61,11 @@ func TestPollUsesOneGroupAndReportsRevisedRate(t *testing.T) {
 	}
 }
 
-func TestPollFailureCleansUp(t *testing.T) {
+func TestPollLargeCycleCountCleansUpAfterFirstReadFailure(t *testing.T) {
 	g := &fakePollingGroup{fail: errors.New("read failed")}
 	err := runPoll(
 		context.Background(),
-		&pollConfig{ids: []string{"A"}, interval: time.Millisecond, cycles: 3},
+		&pollConfig{ids: []string{"A"}, interval: time.Millisecond, cycles: math.MaxInt},
 		g,
 		&bytes.Buffer{},
 		&bytes.Buffer{},
@@ -82,5 +88,39 @@ func TestPollPreservesAddItemError(t *testing.T) {
 	var hr *opcda.HRESULTError
 	if !errors.As(err, &hr) || hr != want || !g.removed || g.reads != 0 {
 		t.Fatal(err, g)
+	}
+}
+
+func TestPollCountsQualityClassesAndItemErrors(t *testing.T) {
+	g := &fakePollingGroup{results: []opcda.ReadResult{
+		{ItemID: "good", Quality: 0x00d8},
+		{ItemID: "bad", Quality: 0x0018},
+		{ItemID: "uncertain", Quality: 0x0144},
+		{ItemID: "reserved", Quality: 0x0080},
+		{ItemID: "failed", Error: errors.New("read failed")},
+	}}
+	var out bytes.Buffer
+	var ids []string
+	for _, r := range g.results {
+		ids = append(ids, r.ItemID)
+	}
+	err := runPoll(
+		t.Context(),
+		&pollConfig{ids: ids, interval: time.Second, cycles: 1, source: opcda.SourceCache},
+		g,
+		&out,
+		io.Discard,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var counts map[string]any
+	if err := json.Unmarshal(out.Bytes(), &counts); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"goodSamples", "badQualitySamples", "uncertainQualitySamples", "reservedQualitySamples", "failedSamples"} {
+		if counts[field] != float64(1) {
+			t.Fatalf("%s: %s", field, out.String())
+		}
 	}
 }

@@ -18,7 +18,10 @@ type propertyServer struct {
 }
 
 func TestPropertiesExplainCanonicalTypeAndQuality(t *testing.T) {
-	propertyErr := errors.New("property unavailable")
+	propertyErr := &opcda.HRESULTError{
+		Operation: "GetItemProperties property 100",
+		Code:      0x80004005,
+	}
 	for _, tt := range []struct {
 		name                          string
 		id                            uint32
@@ -113,14 +116,17 @@ func TestPropertiesDescribeTypesEvenWhenValuesAreUnavailable(t *testing.T) {
 	}
 	for i, property := range result.Properties {
 		if property.DataType != types[i].wire || property.DataTypeName != types[i].name ||
-			property.Value != nil || property.Error != propertyErr.Error() {
+			string(property.Value) != "null" || property.Error != propertyErr.Error() {
 			t.Fatalf("incorrect type metadata or lost failure: %+v", property)
 		}
 	}
 }
 
 func TestPropertiesCommandExplainsAccessRights(t *testing.T) {
-	propertyErr := errors.New("property unavailable")
+	propertyErr := &opcda.HRESULTError{
+		Operation: "GetItemProperties property 100",
+		Code:      0x80004005,
+	}
 	for _, tt := range []struct {
 		name     string
 		value    any
@@ -285,7 +291,10 @@ func TestPropertiesCommandConnects(t *testing.T) {
 
 func TestPropertiesCommandKeepsResultsOnCleanupFailure(t *testing.T) {
 	cleanupErr := errors.New("release interface failed")
-	propertyErr := errors.New("property unavailable")
+	propertyErr := &opcda.HRESULTError{
+		Operation: "GetItemProperties property 100",
+		Code:      0x80004005,
+	}
 	for _, tt := range []struct {
 		name       string
 		properties []opcda.ItemProperty
@@ -327,7 +336,8 @@ func TestPropertiesCommandKeepsResultsOnCleanupFailure(t *testing.T) {
 				if result.DescriptionStatus != "notProvided" {
 					t.Fatalf("lost empty query: %+v", result)
 				}
-			} else if result.DescriptionStatus != "available" || result.Properties[0].Value != "Pump speed" ||
+			} else if result.DescriptionStatus != "available" || string(result.Properties[0].Value) != `"Pump speed"` ||
+				result.Properties[1].HRESULT != "0x80004005" || result.Properties[1].Operation != propertyErr.Operation ||
 				result.Properties[1].Error == "" || !errors.Is(err, propertyErr) {
 				t.Fatalf("lost property value or error: %+v, %v", result, err)
 			}

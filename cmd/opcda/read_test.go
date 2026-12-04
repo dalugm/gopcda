@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	opcda "github.com/dalugm/gopcda"
 )
@@ -44,6 +47,114 @@ func TestReadQualityOutput(t *testing.T) {
 type readResultServer struct {
 	fakeServer
 	result *opcda.ReadResult
+}
+
+type batchReadServer struct {
+	fakeServer
+	group  *fakeReadGroup
+	groups int
+}
+
+func (s *batchReadServer) AddGroup(
+	context.Context,
+	string,
+	time.Duration,
+	float32,
+) (commandGroup, error) {
+	s.groups++
+	return s.group, nil
+}
+
+type fakeReadGroup struct {
+	fakePollingGroup
+	added, requested []string
+	source           opcda.ReadSource
+	rejected         error
+	addErr           error
+	results          []opcda.ReadResult
+	readErr          error
+}
+
+func (g *fakeReadGroup) AddItems(_ context.Context, ids []string) ([]*opcda.Item, error) {
+	g.added = ids
+	items := make([]*opcda.Item, len(ids))
+	for i, id := range ids {
+		items[i] = &opcda.Item{ItemID: id}
+		if id == "invalid" {
+			items[i].Error = g.rejected
+		}
+	}
+	return items, g.addErr
+}
+
+func (g *fakeReadGroup) ReadItems(
+	_ context.Context,
+	ids []string,
+	source opcda.ReadSource,
+) ([]opcda.ReadResult, error) {
+	g.requested, g.source = ids, source
+	return g.results, g.readErr
+}
+
+func TestReadCommandPreservesBatchOrderAndPartialResults(t *testing.T) {
+	rejected := &opcda.HRESULTError{Operation: "AddItems", ItemID: "invalid", Code: 0xc0040007}
+	g := &fakeReadGroup{
+		rejected: rejected,
+		results: []opcda.ReadResult{
+			{ItemID: "B", Value: int32(0), Quality: 0xc0},
+			{ItemID: "B", Value: int32(1), Quality: 0xc0},
+		},
+		readErr: context.DeadlineExceeded,
+	}
+	srv := &batchReadServer{group: g}
+	var out, diag bytes.Buffer
+	args := []string{"read", "B", "invalid", "B", "A"}
+	err := run(t.Context(), args, func(k string) string {
+		return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return srv, nil }, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, rejected) ||
+		!slices.Equal(g.added, args[1:]) || !slices.Equal(g.requested, []string{"B", "B", "A"}) ||
+		g.source != opcda.SourceDevice || srv.groups != 1 || !srv.closed {
+		t.Fatalf("error=%v group=%+v server=%+v", err, g, srv)
+	}
+	if strings.Contains(err.Error(), rejected.Error()) ||
+		!strings.Contains(err.Error(), "read results without a value: 2") {
+		t.Fatalf("batch summary: %v", err)
+	}
+	var results []struct {
+		ItemID       string
+		Value        *int
+		QualityClass string
+		Error        string
+		Operation    string
+		HRESULT      string
+	}
+	if err := json.Unmarshal(out.Bytes(), &results); err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 4 || results[0].ItemID != "B" || results[0].Value == nil ||
+		*results[0].Value != 0 || results[0].QualityClass != "good" ||
+		results[1].HRESULT != "0xc0040007" || results[1].Operation != "AddItems" ||
+		results[3].HRESULT != "" || results[3].Operation != "" ||
+		results[1].ItemID != "invalid" || results[1].Error != rejected.Error() ||
+		results[2].ItemID != "B" || results[2].Value == nil || *results[2].Value != 1 ||
+		results[3].ItemID != "A" || results[3].Error == "" || results[3].Value != nil {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestReadCacheCommandKeepsSingleItemObject(t *testing.T) {
+	g := &fakeReadGroup{results: []opcda.ReadResult{{ItemID: "A", Value: false, Quality: 0xc0}}}
+	srv := &batchReadServer{group: g}
+	var out, diag bytes.Buffer
+	err := run(t.Context(), []string{"read", "--source=cache", "A"}, func(k string) string {
+		return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return srv, nil }, nil)
+	var result map[string]any
+	if err != nil || json.Unmarshal(out.Bytes(), &result) != nil ||
+		g.source != opcda.SourceCache || result["itemId"] != "A" || result["value"] != false {
+		t.Fatalf("read error=%v source=%d output=%s", err, g.source, out.String())
+	}
 }
 
 func (s *readResultServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, error) {
@@ -112,5 +223,32 @@ func TestReadCommandsPreserveCleanupAndOutputErrors(t *testing.T) {
 				t.Fatalf("lost cleanup or output error: %v", err)
 			}
 		})
+	}
+}
+
+func TestBatchReadKeepsRegistrationFailuresOnCallError(t *testing.T) {
+	rejected := &opcda.HRESULTError{Operation: "AddItems", Code: 0xc0040007}
+	group := &fakeReadGroup{addErr: io.EOF, rejected: rejected}
+	var out bytes.Buffer
+	err := runRead(
+		t.Context(),
+		&batchReadServer{group: group},
+		[]string{"invalid", "registered"},
+		opcda.SourceDevice,
+		&out,
+	)
+	var rows []struct {
+		ItemID string
+		errorOutput
+	}
+	if decodeErr := json.Unmarshal(out.Bytes(), &rows); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	if !errors.Is(err, io.EOF) || !errors.Is(err, rejected) || group.requested != nil ||
+		len(rows) != 2 ||
+		rows[0].HRESULT != "0xc0040007" ||
+		rows[1].Error != "read not attempted after registration failed" ||
+		rows[1].HRESULT != "" {
+		t.Fatalf("rows=%+v, error=%v", rows, err)
 	}
 }

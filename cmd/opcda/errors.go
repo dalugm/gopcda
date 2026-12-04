@@ -41,22 +41,34 @@ func formatCommandError(command string, err error) string {
 	if command == "write" {
 		switch {
 		case errors.Is(err, opcda.ErrWriteAcknowledged):
-			return message + "\nThe server acknowledged the write, but cleanup failed. Do not repeat the write solely because this command failed."
+			return message + "\nThe server acknowledged the write. Do not repeat it solely because this command failed."
 		case errors.Is(err, opcda.ErrWriteOutcomeUnknown):
 			return message + "\nWrite outcome unknown: the request may have executed. Verify the value before retrying."
 		case errors.Is(err, opcda.ErrWriteNotAttempted):
 			message += "\nWrite not attempted: no write request was sent."
 		}
 	}
-	var hr *opcda.HRESULTError
-	if !errors.As(err, &hr) {
-		return message
-	}
-	// A single-item write registers the item before issuing any Write RPC.
-	// Do not infer this from the numeric code alone: Write itself may fail too.
-	if command == "write" && hr.Operation == "AddItems" &&
-		!errors.Is(err, opcda.ErrWriteNotAttempted) {
-		message += "\nWrite not attempted: item registration failed."
-	}
 	return message
 }
+
+type errorOutput struct {
+	Error     string `json:"error,omitempty"`
+	Operation string `json:"operation,omitempty"`
+	HRESULT   string `json:"hresult,omitempty"`
+}
+
+func describeError(err error) errorOutput {
+	row := errorOutput{Error: err.Error()}
+	if hr, ok := errors.AsType[*opcda.HRESULTError](err); ok {
+		row.Operation = hr.Operation
+		row.HRESULT = fmt.Sprintf("0x%08x", hr.Code)
+	}
+	return row
+}
+
+type batchReadError []error
+
+func (f batchReadError) Error() string {
+	return fmt.Sprintf("read results without a value: %d", len(f))
+}
+func (f batchReadError) Unwrap() []error { return []error(f) }

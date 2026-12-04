@@ -158,6 +158,7 @@ This is distinct from `ErrWriteOutcomeUnknown`, where an RPC may have executed.
 The library never retries writes automatically. A timeout or broken connection
 can leave the outcome unknown. Verify the result before deciding whether to retry.
 For occasional single-item writes, use `server.WriteItem(ctx, itemID, value)`.
+Single-item validation and setup failures also wrap `ErrWriteNotAttempted`.
 Neither method performs automatic readback or restores the previous value.
 
 ## Errors and data quality
@@ -181,7 +182,7 @@ if errors.Is(err, opcda.ErrWriteOutcomeUnknown) {
 | `ErrItemNotRegistered` | The group has no handle for the requested item |
 | `ErrWriteOutcomeUnknown` | A write was attempted but its outcome is uncertain |
 | `ErrWriteNotAttempted` | No write RPC was attempted for the item |
-| `ErrWriteAcknowledged` | A single-item write succeeded but subsequent cleanup failed |
+| `ErrWriteAcknowledged` | A single-item write succeeded, but cleanup or CLI confirmation output failed |
 
 Transport errors retain their causes. Context cancellation and deadline errors
 remain available through `errors.Is`. Concurrent `Close` callers wait for the same
@@ -211,6 +212,7 @@ calling application.
 
 - `server.GetServerStatus(ctx)` queries server status with a per-call deadline.
 - `server.BrowseItemIDs(ctx)` returns sorted, unique DA2 flat browse results.
+- `server.BrowseItemIDsFiltered(ctx, filter)` passes a vendor-specific filter to the server. An empty filter browses all items.
 - `server.ReadItem(ctx, itemID)` performs one synchronous device read using a temporary group.
 - `server.ItemProperties(ctx, itemID)` reads advertised properties without creating a group.
 
@@ -328,7 +330,9 @@ export OPCDA_CLSID=YOUR_SERVER_CLSID
 go run ./cmd/opcda resolve "Example.Server.1"
 go run ./cmd/opcda status
 go run ./cmd/opcda browse
+go run ./cmd/opcda browse --filter 'Pump.*'
 go run ./cmd/opcda read "Pump.Speed"
+go run ./cmd/opcda read --source cache "Pump.Speed" "Pump.Enabled"
 go run ./cmd/opcda properties "Pump.Speed"
 go run ./cmd/opcda write "Pump.Speed" 12.5 float32
 go run ./cmd/opcda write "Pump.Enabled" true bool
@@ -339,6 +343,24 @@ go run ./cmd/opcda write "Batch.Amount" "123.4500" currency
 go run ./cmd/opcda write "Batch.PreciseAmount" "123.456789" decimal
 go run ./cmd/opcda poll items.txt 500ms 180 cache
 ```
+
+`poll` counts successful reads by quality in `goodSamples`, `badQualitySamples`,
+`uncertainQualitySamples`, and `reservedQualitySamples`. Item read errors count
+only toward `failedSamples`.
+
+`browse --filter` sends the pattern to the server. Filter syntax depends on the
+server. Quote patterns so the shell passes them through.
+
+`read` defaults to `--source device`. A single ItemID produces a JSON object.
+Multiple ItemIDs are registered in one group and produce a JSON array in input
+order. Failed items have an `error` field and cause a nonzero exit status.
+For server HRESULT failures, both read and property rows include the operation
+reported by the library and a hexadecimal code (for example, `"operation":
+"AddItems"` and `"hresult": "0xc0040007"`). Batch reads print per-item details
+to stdout and the failure count and any call-level error to stderr. If registration
+fails mid-batch, the command reports available registration outcomes and skips
+the read. If a later read batch fails, it still prints the values it received.
+Place `--source` before the ItemIDs. Use `--` before an ItemID starting with a dash.
 
 `OPCDA_*` variables belong to this optional tool and the opt-in live tests,
 not the library API. Set `OPCDA_PROGID` instead of `OPCDA_CLSID` to resolve a

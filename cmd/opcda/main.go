@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"time"
 
 	opcda "github.com/dalugm/gopcda"
 )
@@ -32,5 +33,24 @@ func main() {
 }
 
 func connect(ctx context.Context, cfg opcda.ServerConfig) (server, error) {
-	return opcda.Connect(ctx, cfg)
+	srv, err := opcda.Connect(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &cliServer{Server: srv}, nil
+}
+
+type cliServer struct{ *opcda.Server }
+
+func (s *cliServer) AddGroup(
+	ctx context.Context,
+	name string,
+	rate time.Duration,
+	deadband float32,
+) (commandGroup, error) {
+	group, err := s.Server.AddGroup(ctx, name, rate, deadband)
+	if err != nil {
+		return nil, err
+	}
+	return group, nil
 }

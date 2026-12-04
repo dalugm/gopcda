@@ -16,16 +16,16 @@ const (
 )
 
 type propertyOutput struct {
-	ID                 uint32   `json:"id"`
-	Name               string   `json:"name"`
-	DataType           string   `json:"dataType"`
-	DataTypeName       string   `json:"dataTypeName"`
-	Value              any      `json:"value"`
-	CanonicalTypeName  string   `json:"canonicalTypeName,omitempty"`
-	QualityClass       string   `json:"qualityClass,omitempty"`
-	QualityDescription string   `json:"qualityDescription,omitempty"`
-	AccessRights       []string `json:"accessRights,omitzero"`
-	Error              string   `json:"error,omitempty"`
+	ID                 uint32          `json:"id"`
+	Name               string          `json:"name"`
+	DataType           string          `json:"dataType"`
+	DataTypeName       string          `json:"dataTypeName"`
+	Value              json.RawMessage `json:"value"`
+	CanonicalTypeName  string          `json:"canonicalTypeName,omitempty"`
+	QualityClass       string          `json:"qualityClass,omitempty"`
+	QualityDescription string          `json:"qualityDescription,omitempty"`
+	AccessRights       []string        `json:"accessRights,omitzero"`
+	errorOutput
 }
 
 func printProperties(out io.Writer, id string, properties []opcda.ItemProperty) error {
@@ -41,18 +41,19 @@ func printProperties(out io.Writer, id string, properties []opcda.ItemProperty) 
 			Name:         p.Name,
 			DataType:     fmt.Sprintf("0x%04X", p.DataType),
 			DataTypeName: variantTypeName(p.DataType),
-			Value:        p.Value,
 		}
+		var encodeErr error
 		if p.Error != nil {
-			row.Value = nil
-			row.Error = p.Error.Error()
+			row.errorOutput = describeError(p.Error)
 			failures = append(failures, p.Error)
-		} else if _, err := json.Marshal(row.Value); err != nil {
-			// A non-finite value must not hide successfully read metadata.
-			err = fmt.Errorf("property %d: encode value: %w", p.ID, err)
-			row.Value = nil
-			row.Error = err.Error()
-			failures = append(failures, err)
+		} else {
+			row.Value, encodeErr = json.Marshal(p.Value)
+			if encodeErr != nil {
+				// A non-finite value must not hide successfully read metadata.
+				encodeErr = fmt.Errorf("property %d: encode value: %w", p.ID, encodeErr)
+				row.Error = encodeErr.Error()
+				failures = append(failures, encodeErr)
+			}
 		}
 		if row.Error == "" {
 			switch p.ID {
@@ -87,10 +88,7 @@ func printProperties(out io.Writer, id string, properties []opcda.ItemProperty) 
 	}
 	encoder := json.NewEncoder(out)
 	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(result); err != nil {
-		return err
-	}
-	return errors.Join(failures...)
+	return errors.Join(encoder.Encode(result), errors.Join(failures...))
 }
 
 // These standard properties contain a 16-bit code, even when carried in VT_I2.
