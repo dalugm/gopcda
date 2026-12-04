@@ -1,14 +1,17 @@
 package opcda
 
-import "context"
+import (
+	"context"
 
-// connection abstracts the DCOM transport so the high-level API
-// doesn't depend on go-msrpc types directly.
+	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
+)
+
+// connection is the internal transport used by Server and Group.
 type connection interface {
 	closeContext(ctx context.Context) error
-	writeItem(ctx context.Context, id string, value any) error
+	writeItem(ctx context.Context, id string, value *oaut.Variant) error
 	readItem(ctx context.Context, id string) (*ReadResult, error)
-	browseItemIDs(ctx context.Context) ([]string, error)
+	browseItemIDs(ctx context.Context, filter string) ([]string, error)
 	itemProperties(ctx context.Context, id string) ([]ItemProperty, error)
 	addGroup(ctx context.Context, name string, updateRateMs int64, deadband float32) (*Group, error)
 	addItems(ctx context.Context, groupID int, itemIDs []string) ([]*Item, error)

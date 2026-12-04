@@ -312,3 +312,47 @@ func TestBatchReadGroupUsesCurrentRegistrationOrder(t *testing.T) {
 		t.Fatalf("empty explicit selection read registered items: %+v, %v", result, err)
 	}
 }
+
+func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
+	c, g, wire := testPersistent()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	g.syncConn = &outcomeBatchConn{
+		batchConn: wire,
+		afterInvoke: func(dcerpc.Operation, int32) error {
+			cancel()
+			return nil
+		},
+	}
+	values := make(map[string]any, maxBatchItems+1)
+	for i := 0; i <= maxBatchItems; i++ {
+		id := fmt.Sprintf("item%04d", i)
+		g.items[id] = registeredItem{handle: uint32(i + 1)}
+		values[id] = int32(1)
+	}
+	results, err := c.write(ctx, 1, values)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrWriteOutcomeUnknown) ||
+		wire.calls.Load() != 1 ||
+		len(results) != len(values) {
+		t.Fatalf("error=%v calls=%d results=%d", err, wire.calls.Load(), len(results))
+	}
+	last := fmt.Sprintf("item%04d", maxBatchItems)
+	for id, result := range results {
+		switch id {
+		case last:
+			if !errors.Is(result, ErrWriteNotAttempted) || !errors.Is(result, context.Canceled) ||
+				errors.Is(result, ErrWriteOutcomeUnknown) {
+				t.Fatalf("%s: %v", id, result)
+			}
+		case "item0001":
+			hr, ok := errors.AsType[*HRESULTError](result)
+			if !ok || hr.Code != 0xc0040006 {
+				t.Fatalf("lost server rejection: %v", result)
+			}
+		default:
+			if result != nil {
+				t.Fatalf("acknowledged item %s: %v", id, result)
+			}
+		}
+	}
+}

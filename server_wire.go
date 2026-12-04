@@ -188,17 +188,19 @@ func (r *getStatusResp) serverStatus() (*ServerStatus, error) {
 	}, nil
 }
 
-const getStatusOpnum = 6
-
 func (c *dcomConn) getServerStatus(ctx context.Context) (*ServerStatus, error) {
-	if err := c.keepaliveError(); err != nil {
+	if err := c.beginObjectOperation(); err != nil {
+		return nil, err
+	}
+	defer c.groupOps.Done()
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	req := &getStatusReq{
 		ORPCThis: &dcom.ORPCThis{Version: &dcom.COMVersion{MajorVersion: 5, MinorVersion: 7}},
 	}
 	resp := &getStatusResp{}
-	if err := c.invokeDCOM(ctx, iopcServerIID.GUID(), getStatusOpnum, req, resp); err != nil {
+	if err := c.invokeServer(ctx, &iopcserver.GetStatusRequest{}, req, resp); err != nil {
 		return nil, fmt.Errorf("GetStatus (opnum 6): %w", err)
 	}
 	return resp.serverStatus()

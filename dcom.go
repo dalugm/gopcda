@@ -13,6 +13,7 @@ import (
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
+	"github.com/oiweiwei/go-msrpc/msrpc/dcetypes"
 	dcom "github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	iact "github.com/oiweiwei/go-msrpc/msrpc/dcom/iactivation/v0"
 	oaut "github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
@@ -20,6 +21,10 @@ import (
 	"github.com/oiweiwei/go-msrpc/ssp"
 	"github.com/oiweiwei/go-msrpc/ssp/credential"
 	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
+	"github.com/oiweiwei/go-opcda/opc/opcda/iopcgroupstatemgt/v0"
+	"github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
+	"github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
+	"github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 type dcomConn struct {
@@ -44,8 +49,6 @@ type dcomConn struct {
 	serverConn      dcerpc.Conn
 	serverIPID      *dcom.IPID
 }
-
-const ncacnIPTCP = 7
 
 func dialDCOM(ctx context.Context, cfg ServerConfig) (_ connection, retErr error) {
 	var err error
@@ -138,7 +141,7 @@ func activateWithDial(
 		IIDs:                            []*dcom.IID{iid},
 		Mode:                            0,
 		RequestedProtocolSequencesCount: 1,
-		RequestedProtocolSequences:      []uint16{ncacnIPTCP},
+		RequestedProtocolSequences:      []uint16{uint16(dcetypes.ProtocolTCP)},
 	}
 
 	resp, err := actCli.RemoteActivation(ctx, req)
@@ -148,14 +151,18 @@ func activateWithDial(
 	if resp.HResult != 0 {
 		return nil, hresultError("RemoteActivation", "", resp.HResult)
 	}
-	if len(resp.InterfaceData) == 0 || resp.InterfaceData[0] == nil {
-		return nil, errors.New("dcom: activation returned no interface data")
+	if len(resp.Results) != 1 {
+		return nil, errors.New("dcom: activation expected one interface result")
 	}
-	if len(resp.Results) > 0 && resp.Results[0] != 0 {
+	if resp.Results[0] < 0 {
 		return nil, hresultError("RemoteActivation interface", "", resp.Results[0])
 	}
 
-	serverRef, err := decodeStandardReference(resp.InterfaceData[0], iid.GUID().UUID())
+	if len(resp.InterfaceData) != 1 || resp.InterfaceData[0] == nil {
+		return nil, errors.New("dcom: activation returned no interface data")
+	}
+	interfaceID := iid.GUID().UUID()
+	serverRef, err := decodeStandardReference(resp.InterfaceData[0], interfaceID)
 	if err != nil {
 		return nil, fmt.Errorf("dcom: activation reference: %w", err)
 	}
@@ -185,7 +192,7 @@ func activateWithDial(
 	}
 
 	opcSrvUUID := &dcerpc.SyntaxID{
-		IfUUID:         guidToUUID(iid.GUID()),
+		IfUUID:         interfaceID,
 		IfVersionMajor: 0,
 		IfVersionMinor: 0,
 	}
@@ -201,13 +208,7 @@ func activateWithDial(
 		)
 	}
 
-	epmClosed = true
-	if err := closeRPC(epmConn); err != nil {
-		return nil, errors.Join(err, closeRPC(bound))
-	}
-
-	initialized = true
-	return &dcomConn{
+	conn := &dcomConn{
 		rpcCtx:        rpcCtx,
 		rpcCancel:     rpcCancel,
 		objectPort:    dcomPort,
@@ -219,7 +220,16 @@ func activateWithDial(
 		cfg:           cfg,
 		serverConn:    bound,
 		serverIPID:    ipid,
-	}, nil
+	}
+	stopInit()
+	epmClosed = true
+	if err := closeRPC(epmConn); err != nil {
+		cleanup, cancel := cleanupContext()
+		defer cancel()
+		return nil, errors.Join(err, conn.closeContext(cleanup))
+	}
+	initialized = true
+	return conn, nil
 }
 
 func parseGUID(s string) (*dtyp.GUID, error) {
@@ -258,7 +268,7 @@ func extractTCPPort(bindings *dcom.DualStringArray) (string, error) {
 		}
 		address := string(utf16.Decode(sa[start:i]))
 		i++
-		if tower != ncacnIPTCP {
+		if tower != uint16(dcetypes.ProtocolTCP) {
 			continue
 		}
 		left := strings.LastIndexByte(address, '[')
@@ -275,22 +285,10 @@ func extractTCPPort(bindings *dcom.DualStringArray) (string, error) {
 }
 
 var (
-	iopcServerIID = &dcom.IID{
-		Data1: 0x39C13A4D, Data2: 0x011E, Data3: 0x11D0,
-		Data4: []byte{0x96, 0x75, 0x00, 0x20, 0xAF, 0xD8, 0xAD, 0xB3},
-	}
-	iopcItemMgtIID = &dcom.IID{
-		Data1: 0x39C13A54, Data2: 0x011E, Data3: 0x11D0,
-		Data4: []byte{0x96, 0x75, 0x00, 0x20, 0xAF, 0xD8, 0xAD, 0xB3},
-	}
-	iopcSyncIOIID = &dcom.IID{
-		Data1: 0x39C13A52, Data2: 0x011E, Data3: 0x11D0,
-		Data4: []byte{0x96, 0x75, 0x00, 0x20, 0xAF, 0xD8, 0xAD, 0xB3},
-	}
-	iopcGroupStateMgtIID = &dcom.IID{
-		Data1: 0x39C13A50, Data2: 0x011E, Data3: 0x11D0,
-		Data4: []byte{0x96, 0x75, 0x00, 0x20, 0xAF, 0xD8, 0xAD, 0xB3},
-	}
+	iopcServerIID        = iopcserver.ServerIID
+	iopcItemMgtIID       = iopcitemmgt.ItemManagementIID
+	iopcSyncIOIID        = iopcsyncio.SyncIOIID
+	iopcGroupStateMgtIID = iopcgroupstatemgt.GroupStateManagementIID
 )
 
 var (

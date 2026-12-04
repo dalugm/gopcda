@@ -11,7 +11,13 @@ import (
 )
 
 func TestProgIDWire(t *testing.T) {
-	b, err := ndr.Marshal(&progIDRequest{progID: "Vendor.Server.1"})
+	req := &progIDRequest{}
+	req.This = orpcThis()
+	req.ProgrammaticID = "Vendor.Server.1"
+	if req.OpNum() != 5 || req.OpName() != "/IOPCServerList2/v0/CLSIDFromProgID" {
+		t.Fatalf("unexpected RPC method %s (opnum %d)", req.OpName(), req.OpNum())
+	}
+	b, err := ndr.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}

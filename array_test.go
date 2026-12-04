@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"math"
 	"reflect"
 	"testing"
 
@@ -13,6 +14,8 @@ import (
 
 func TestArrayRoundTrip(t *testing.T) {
 	for _, a := range []Array{
+		{ElementType: VTI4, Bounds: []ArrayBound{{Count: 1025}, {Count: 1024}, {Count: 0}}, Values: []any{}},
+		{ElementType: VTI4, Bounds: []ArrayBound{{Count: 0}, {Count: 1025}, {Count: 1024}}, Values: []any{}},
 		{ElementType: 5, Bounds: []ArrayBound{{Lower: -2, Count: 2}, {Lower: 1, Count: 2}}, Values: []any{float64(1), float64(2), float64(3), float64(4)}},
 		{ElementType: 8, Bounds: []ArrayBound{{Count: 3}}, Values: []any{"", "a\x00b", "\u6d41\u91cf"}},
 		{ElementType: 21, Bounds: []ArrayBound{{Count: 2}}, Values: []any{uint64(0), uint64(0xffffffffffffffff)}},
@@ -138,5 +141,12 @@ func TestInvalidArraysRejected(t *testing.T) {
 		if _, err := writeVariant(a); err == nil {
 			t.Fatalf("accepted %#v", a)
 		}
+	}
+}
+
+func TestEmptyArrayStillValidatesAllBounds(t *testing.T) {
+	_, err := arrayCount([]ArrayBound{{Count: 0}, {Lower: math.MaxInt32, Count: 2}})
+	if err == nil {
+		t.Fatal("accepted overflowing upper bound after empty dimension")
 	}
 }

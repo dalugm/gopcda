@@ -12,7 +12,10 @@ func TestProgIDRequestUnicodeWire(t *testing.T) {
 	const progID = "Vendor.\u4f9b\u5e94.\U00010400.1"
 	wantUnits := append(utf16.Encode([]rune(progID)), 0)
 
-	wire, err := ndr.Marshal(&progIDRequest{progID: progID})
+	request := &progIDRequest{}
+	request.This = orpcThis()
+	request.ProgrammaticID = progID
+	wire, err := ndr.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
 	}

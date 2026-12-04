@@ -10,6 +10,9 @@ import (
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
+	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
+	serverbinding "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
+	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 // ReadItem reads one full ItemID from the device using OPC DA 2 synchronous IO.
@@ -54,10 +57,9 @@ func (c *dcomConn) readItemWithBind(
 			if err := conn.Invoke(
 				ctx,
 				&opcOp{
-					opNum:       3,
-					interfaceID: iopcSyncIOIID.GUID().UUID(),
-					req:         &readOneRequest{handle: item.handle},
-					resp:        response,
+					rpcMethod: &syncio.ReadRequest{},
+					req:       &readOneRequest{handle: item.handle},
+					resp:      response,
 				},
 				dcom.WithIPID(ipid),
 			); err != nil {
@@ -112,7 +114,7 @@ func (c *dcomConn) withSingleItem(
 		ClientHandle:  1,
 		RIID:          iopcItemMgtIID,
 	}
-	if err := c.invokeDCOM(ctx, iopcServerIID.GUID(), 3, req, group); err != nil {
+	if err := c.invokeServer(ctx, &serverbinding.AddGroupRequest{}, req, group); err != nil {
 		return fmt.Errorf("AddGroup: %w", err)
 	}
 	if group.Return < 0 {
@@ -137,10 +139,9 @@ func (c *dcomConn) withSingleItem(
 			}
 		}
 		removed := &hresultResponse{}
-		removeErr := c.invokeDCOM(
+		removeErr := c.invokeServer(
 			cleanup,
-			iopcServerIID.GUID(),
-			7,
+			&serverbinding.RemoveGroupRequest{},
 			&removeReadGroupRequest{handle: uint32(group.ServerHandle)},
 			removed,
 		)
@@ -177,10 +178,9 @@ func (c *dcomConn) withSingleItem(
 	if err := itemConn.Invoke(
 		ctx,
 		&opcOp{
-			opNum:       3,
-			interfaceID: iopcItemMgtIID.GUID().UUID(),
-			req:         &addOneRequest{id: id},
-			resp:        added,
+			rpcMethod: &itemmgt.AddItemsRequest{},
+			req:       &addOneRequest{id: id},
+			resp:      added,
 		},
 		dcom.WithIPID(itemRef.IPID),
 	); err != nil {

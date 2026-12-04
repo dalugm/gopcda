@@ -5,18 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
-	"github.com/oiweiwei/go-msrpc/msrpc/dtyp"
+	ienumstring "github.com/oiweiwei/go-msrpc/msrpc/dcom/urlmon/ienumstring/v0"
+	opcdabinding "github.com/oiweiwei/go-opcda/opc/opcda"
+	iopcbrowse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
 )
 
 var (
-	browseIID     = uuid.MustParse("39c13a4f-011e-11d0-9675-0020afd8adb3")
-	enumStringIID = uuid.MustParse("00000101-0000-0000-c000-000000000046")
+	browseIID     = iopcbrowse.BrowseServerAddressSpaceSyntaxUUID
+	enumStringIID = ienumstring.EnumStringSyntaxUUID
 )
 
 // BrowseItemIDs returns sorted, unique, full ItemIDs using OPC DA 2 flat
@@ -24,12 +28,21 @@ var (
 // Servers without DA2 flat browsing return an error; no partial list is returned.
 // ctx controls the operation; disconnecting the Server also cancels it.
 func (s *Server) BrowseItemIDs(ctx context.Context) ([]string, error) {
+	return s.BrowseItemIDsFiltered(ctx, "")
+}
+
+// BrowseItemIDsFiltered performs the same DA2 flat browse as BrowseItemIDs
+// with a server-specific filter. An empty filter requests all items.
+func (s *Server) BrowseItemIDsFiltered(ctx context.Context, filter string) ([]string, error) {
 	ctx, done := s.operationContext(ctx)
 	defer done()
 	if err := s.operationError(ctx); err != nil {
 		return nil, err
 	}
-	ids, err := s.conn.browseItemIDs(ctx)
+	if !utf8.ValidString(filter) || strings.ContainsRune(filter, 0) {
+		return nil, errors.New("opcda: browse filter must be valid UTF-8 without NUL")
+	}
+	ids, err := s.conn.browseItemIDs(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("opcda: browse ItemIDs: %w", err)
 	}
@@ -80,7 +93,15 @@ func collectItemIDs(
 	return ids, nil
 }
 
-func (c *dcomConn) browseItemIDs(ctx context.Context) (ids []string, retErr error) {
+func (c *dcomConn) browseItemIDs(ctx context.Context, filter string) ([]string, error) {
+	return c.browseItemIDsWithBind(ctx, filter, c.bindObjectInterface)
+}
+
+func (c *dcomConn) browseItemIDsWithBind(
+	ctx context.Context,
+	filter string,
+	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+) (ids []string, retErr error) {
 	if err := c.beginObjectOperation(); err != nil {
 		return nil, err
 	}
@@ -95,7 +116,7 @@ func (c *dcomConn) browseItemIDs(ctx context.Context) (ids []string, retErr erro
 		ctx,
 		c.rpcCtx,
 		func(bindCtx context.Context) (dcerpc.Conn, error) {
-			return c.bindObjectInterface(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
+			return bind(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
 		},
 	)
 	if err != nil {
@@ -115,7 +136,7 @@ func (c *dcomConn) browseItemIDs(ctx context.Context) (ids []string, retErr erro
 			IPID:            c.serverIPID.GUID(),
 			ReferencesCount: 1,
 			IIDsCount:       1,
-			IIDs:            []*dcom.IID{(*dcom.IID)(dtyp.GUIDFromUUID(browseIID))},
+			IIDs:            []*dcom.IID{iopcbrowse.BrowseServerAddressSpaceIID},
 		},
 	)
 	if err != nil {
@@ -150,21 +171,34 @@ func (c *dcomConn) browseItemIDs(ctx context.Context) (ids []string, retErr erro
 			retErr = errors.Join(retErr, fmt.Errorf("release browse references: %w", err))
 		}
 	}()
-	browseConn, err := c.bindObjectInterface(ctx, browseIID)
+	browseConn, err := bind(ctx, browseIID)
 	if err != nil {
 		return nil, fmt.Errorf("bind DA2 browse: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, closeRPC(browseConn)) }()
+	request := &iopcbrowse.BrowseOPCItemIDsRequest{
+		This:             orpcThis(),
+		BrowseFilterType: opcdabinding.BrowseTypeFlat,
+		FilterCriteria:   filter,
+	}
 	browse := &browseIDsResponse{}
 	if err := browseConn.Invoke(
 		ctx,
-		&opcOp{opNum: 5, interfaceID: browseIID, req: &browseIDsRequest{}, resp: browse},
+		&opcOp{
+			rpcMethod: request,
+			req:       request,
+			resp:      browse,
+		},
 		dcom.WithIPID(result.Std.IPID),
 	); err != nil {
 		return nil, fmt.Errorf("BrowseOPCItemIDs: %w", err)
 	}
-	if browse.hresult != 0 {
+	if browse.hresult != 0 && browse.hresult != 1 {
 		return nil, hresultError("BrowseOPCItemIDs", "", browse.hresult)
+	}
+	// S_FALSE means no matches; some servers omit the empty enumerator.
+	if browse.hresult == 1 && browse.pointer == nil {
+		return []string{}, nil
 	}
 	std, err := decodeStandardReference(browse.pointer, enumStringIID)
 	if err != nil {
@@ -182,21 +216,24 @@ func (c *dcomConn) browseItemIDs(ctx context.Context) (ids []string, retErr erro
 			PublicReferencesCount: std.PublicReferencesCount,
 		},
 	)
-	enumConn, err := c.bindObjectInterface(ctx, enumStringIID)
+	if browse.hresult == 1 {
+		return []string{}, nil
+	}
+	enumConn, err := bind(ctx, enumStringIID)
 	if err != nil {
 		return nil, fmt.Errorf("bind IEnumString: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, closeRPC(enumConn)) }()
 	return collectItemIDs(ctx, func(ctx context.Context) (*enumNextResponse, error) {
 		const count = 500
+		request := &ienumstring.NextRequest{This: orpcThis(), Count: count}
 		r := &enumNextResponse{requested: count}
 		err := enumConn.Invoke(
 			ctx,
 			&opcOp{
-				opNum:       3,
-				interfaceID: enumStringIID,
-				req:         &enumNextRequest{count: count},
-				resp:        r,
+				rpcMethod: request,
+				req:       request,
+				resp:      r,
 			},
 			dcom.WithIPID(std.IPID),
 		)

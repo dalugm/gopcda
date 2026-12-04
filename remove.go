@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
+	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 )
 
 func (c *dcomConn) removeItems(
@@ -44,9 +45,8 @@ func (c *dcomConn) removeItems(
 		r := &batchRemoveResponse{count: len(chunk)}
 		// IOPCItemMgt inherits IUnknown; AddItems and ValidateItems precede RemoveItems.
 		err := g.itemConn.Invoke(ctx, &opcOp{
-			opNum:       5,
-			interfaceID: iopcItemMgtIID.GUID().UUID(),
-			req:         &batchRemoveRequest{handles: handles}, resp: r,
+			rpcMethod: &itemmgt.RemoveItemsRequest{},
+			req:       &batchRemoveRequest{handles: handles}, resp: r,
 		}, dcom.WithIPID(g.itemIPID))
 		if err == nil && r.hresult < 0 {
 			err = hresultError("RemoveItems", "", r.hresult)

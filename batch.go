@@ -9,6 +9,8 @@ import (
 
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
+	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
+	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*Item, error) {
@@ -56,10 +58,9 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 		if err := g.itemConn.Invoke(
 			ctx,
 			&opcOp{
-				opNum:       3,
-				interfaceID: iopcItemMgtIID.GUID().UUID(),
-				req:         &batchAddRequest{ids: chunk, clients: clients},
-				resp:        r,
+				rpcMethod: &itemmgt.AddItemsRequest{},
+				req:       &batchAddRequest{ids: chunk, clients: clients},
+				resp:      r,
 			},
 			dcom.WithIPID(g.itemIPID),
 		); err != nil {
@@ -180,10 +181,9 @@ func (c *dcomConn) readLocked(
 		if err := g.syncConn.Invoke(
 			ctx,
 			&opcOp{
-				opNum:       3,
-				interfaceID: iopcSyncIOIID.GUID().UUID(),
-				req:         &batchReadRequest{handles: handles[start:end], cache: cache},
-				resp:        r,
+				rpcMethod: &syncio.ReadRequest{},
+				req:       &batchReadRequest{handles: handles[start:end], cache: cache},
+				resp:      r,
 			},
 			dcom.WithIPID(g.syncIPID),
 		); err != nil {
@@ -244,13 +244,19 @@ func (c *dcomConn) write(
 		result[id] = ErrWriteNotAttempted
 	}
 	for start := 0; start < len(known); start += maxBatchItems {
+		if err := ctx.Err(); err != nil {
+			notSent := errors.Join(ErrWriteNotAttempted, err)
+			for _, id := range known[start:] {
+				result[id] = notSent
+			}
+			return result, err
+		}
 		end := min(start+maxBatchItems, len(known))
 		r := &batchWriteResponse{count: end - start}
 		err := g.syncConn.Invoke(
 			ctx,
 			&opcOp{
-				opNum:       4,
-				interfaceID: iopcSyncIOIID.GUID().UUID(),
+				rpcMethod: &syncio.WriteRequest{},
 				req: &batchWriteRequest{
 					handles: handles[start:end],
 					values:  variants[start:end],

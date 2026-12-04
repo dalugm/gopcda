@@ -14,6 +14,9 @@ import (
 	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
 
+// SORF_NOPING in a DCOM STDOBJREF exempts the object from pinging.
+const sorfNoPing = 0x1000
+
 type objectPinger struct {
 	gate      chan struct{}
 	errMu     sync.RWMutex
@@ -75,7 +78,7 @@ func (c *dcomConn) startKeepalive(
 	if err != nil {
 		return err
 	}
-	if c.serverFlags&0x1000 == 0 {
+	if c.serverFlags&sorfNoPing == 0 {
 		if err := p.add(ctx, c.serverOID); err != nil {
 			return err
 		}
@@ -118,7 +121,7 @@ func (c *dcomConn) bindObjectExporter(ctx context.Context) (dcerpc.Conn, error) 
 }
 
 func (c *dcomConn) retainObject(ctx context.Context, oid uint64, flags uint32) error {
-	if flags&0x1000 != 0 {
+	if flags&sorfNoPing != 0 {
 		return nil
 	}
 	c.pingMu.Lock()

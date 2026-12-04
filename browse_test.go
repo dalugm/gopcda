@@ -1,27 +1,14 @@
 package opcda
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/oiweiwei/go-msrpc/ndr"
 )
-
-func TestBrowseRequestWire(t *testing.T) {
-	b, err := ndr.Marshal(&browseIDsRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, _ := hex.DecodeString("030000000100000000000000010000000000000000000000")
-	if len(b) != 32+len(want) || !bytes.Equal(b[32:], want) {
-		t.Fatalf("unexpected request: %x", b)
-	}
-}
 
 // IEnumString::RemoteNext uses a conformant-varying pointer array:
 // max_count, offset, actual_count, referents, deferred strings, fetched, HRESULT.
@@ -151,6 +138,7 @@ type browseConnection struct {
 
 func (c *browseConnection) browseItemIDs(
 	ctx context.Context,
+	_ string,
 ) ([]string, error) {
 	return c.browse(ctx)
 }

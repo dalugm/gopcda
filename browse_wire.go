@@ -8,21 +8,11 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	ienumstring "github.com/oiweiwei/go-msrpc/msrpc/dcom/urlmon/ienumstring/v0"
 	"github.com/oiweiwei/go-msrpc/ndr"
-	opcdabinding "github.com/oiweiwei/go-opcda/opc/opcda"
 	iopcbrowse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
 )
 
 func orpcThis() *dcom.ORPCThis {
 	return &dcom.ORPCThis{Version: &dcom.COMVersion{MajorVersion: 5, MinorVersion: 7}}
-}
-
-type browseIDsRequest struct{}
-
-func (*browseIDsRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	return (&iopcbrowse.BrowseOPCItemIDsRequest{
-		This:             orpcThis(),
-		BrowseFilterType: opcdabinding.BrowseTypeFlat,
-	}).MarshalNDR(ctx, w)
 }
 
 type browseIDsResponse struct {
@@ -41,12 +31,6 @@ func (r *browseIDsResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) erro
 	}
 	r.hresult = resp.Return
 	return nil
-}
-
-type enumNextRequest struct{ count uint32 }
-
-func (r *enumNextRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	return (&ienumstring.NextRequest{This: orpcThis(), Count: r.count}).MarshalNDR(ctx, w)
 }
 
 type enumNextResponse struct {

@@ -9,14 +9,12 @@ import (
 	iopcserverlist "github.com/oiweiwei/go-opcda/opc/opccomn/iopcserverlist/v0"
 )
 
-type progIDRequest struct{ progID string }
-
-func (r *progIDRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	return (&iopcserverlist.ClassIDFromProgrammaticIDRequest{
-		This:           orpcThis(),
-		ProgrammaticID: r.progID,
-	}).MarshalNDR(ctx, w)
+// CLSIDFromProgID has the same opnum and wire layout on both interfaces.
+type progIDRequest struct {
+	iopcserverlist.ClassIDFromProgrammaticIDRequest
 }
+
+func (*progIDRequest) OpName() string { return "/IOPCServerList2/v0/CLSIDFromProgID" }
 
 type progIDResponse struct {
 	clsid   dtyp.GUID

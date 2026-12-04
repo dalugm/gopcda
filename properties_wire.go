@@ -10,24 +10,6 @@ import (
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
 
-type propertyRequest struct {
-	id  string
-	ids []uint32
-}
-
-func (r *propertyRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	if r.ids == nil {
-		return (&props.QueryAvailablePropertiesRequest{This: orpcThis(), ItemID: r.id}).MarshalNDR(
-			ctx,
-			w,
-		)
-	}
-	return (&props.GetItemPropertiesRequest{This: orpcThis(), ItemID: r.id, PropertyIDs: r.ids}).MarshalNDR(
-		ctx,
-		w,
-	)
-}
-
 type availablePropertiesResponse struct {
 	props.QueryAvailablePropertiesResponse
 }

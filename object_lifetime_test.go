@@ -41,18 +41,21 @@ func TestCloseWaitsForObjectCleanup(t *testing.T) {
 }
 
 func TestObjectOperationsRejectClosedSessionAndReleaseAdmission(t *testing.T) {
-	for _, operation := range []string{"read", "write", "browse", "properties"} {
+	for _, operation := range []string{"read", "write", "browse", "properties", "status"} {
 		t.Run(operation, func(t *testing.T) {
 			c := &dcomConn{closed: true}
 			call := func(ctx context.Context) error {
 				switch operation {
+				case "status":
+					_, err := c.getServerStatus(ctx)
+					return err
 				case "read":
 					_, err := c.readItem(ctx, "Item")
 					return err
 				case "write":
-					return c.writeItem(ctx, "Item", int32(1))
+					return c.writeItem(ctx, "Item", nil)
 				case "browse":
-					_, err := c.browseItemIDs(ctx)
+					_, err := c.browseItemIDs(ctx, "")
 					return err
 				default:
 					_, err := c.itemProperties(ctx, "Item")

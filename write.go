@@ -2,47 +2,50 @@ package opcda
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
+	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 // WriteItem synchronously writes a value to one full ItemID using a
 // temporary DA2 group. See the supported type mapping in README.
 // A nil error means the server acknowledged the write and cleanup succeeded;
 // it does not verify the physical process value. Writes are never retried.
-// An error after sending the request does not imply the value was unchanged.
+// Errors before the write is attempted wrap ErrWriteNotAttempted. A transport
+// failure during the write wraps ErrWriteOutcomeUnknown. Cleanup failures after
+// acknowledgement wrap ErrWriteAcknowledged. Server rejections retain their HRESULT.
 func (s *Server) WriteItem(ctx context.Context, id string, value any) error {
 	if err := validateItemID(id); err != nil {
-		return err
+		return errors.Join(ErrWriteNotAttempted, err)
 	}
-	if _, err := writeVariant(value); err != nil {
-		return err
+	v, err := writeVariant(value)
+	if err != nil {
+		return errors.Join(ErrWriteNotAttempted, err)
 	}
 	ctx, done := s.operationContext(ctx)
 	defer done()
 	if err := s.operationError(ctx); err != nil {
-		return err
+		return errors.Join(ErrWriteNotAttempted, err)
 	}
-	if err := s.conn.writeItem(ctx, id, value); err != nil {
+	if err := s.conn.writeItem(ctx, id, v); err != nil {
 		return fmt.Errorf("opcda: write %q: %w", id, err)
 	}
 	return nil
 }
 
-func (c *dcomConn) writeItem(ctx context.Context, id string, value any) error {
-	v, err := writeVariant(value)
-	if err != nil {
-		return err
-	}
+func (c *dcomConn) writeItem(ctx context.Context, id string, v *oaut.Variant) error {
+	setupComplete := false
 	acknowledged := false
-	err = c.withSingleItem(
+	err := c.withSingleItem(
 		ctx,
 		id,
 		c.bindObjectInterface,
 		func(conn dcerpc.Conn, ipid *dcom.IPID, item *addOneResponse) error {
+			setupComplete = true
 			if err := writeSingleValue(ctx, conn, ipid, item, v); err != nil {
 				return err
 			}
@@ -50,6 +53,9 @@ func (c *dcomConn) writeItem(ctx context.Context, id string, value any) error {
 			return nil
 		},
 	)
+	if err != nil && !setupComplete {
+		return errors.Join(ErrWriteNotAttempted, err)
+	}
 	if err != nil && acknowledged {
 		return fmt.Errorf("%w: %w", ErrWriteAcknowledged, err)
 	}
@@ -63,15 +69,17 @@ func writeSingleValue(
 	item *addOneResponse,
 	v *oaut.Variant,
 ) error {
+	if err := ctx.Err(); err != nil {
+		return errors.Join(ErrWriteNotAttempted, err)
+	}
 	// AddItems access rights are hints; the Write response decides permission.
 	response := &writeOneResponse{}
 	if err := conn.Invoke(
 		ctx,
 		&opcOp{
-			opNum:       4,
-			interfaceID: iopcSyncIOIID.GUID().UUID(),
-			req:         &writeOneRequest{handle: item.handle, value: v},
-			resp:        response,
+			rpcMethod: &syncio.WriteRequest{},
+			req:       &writeOneRequest{handle: item.handle, value: v},
+			resp:      response,
 		},
 		dcom.WithIPID(ipid),
 	); err != nil {

@@ -63,7 +63,7 @@ func activationResponseFixture(t *testing.T) *iact.RemoteActivationResponse {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bindings := append([]uint16{ncacnIPTCP}, utf16.Encode([]rune("opc.test[49672]"))...)
+	bindings := append([]uint16{0x07}, utf16.Encode([]rune("opc.test[49672]"))...)
 	bindings = append(bindings, 0, 0)
 	return &iact.RemoteActivationResponse{
 		Interfaces: 1,
@@ -295,4 +295,79 @@ func TestCleanupTransportPreservesSetupDeadline(t *testing.T) {
 			t.Fatalf("setup deadline lost during transport binding: %v", err)
 		}
 	})
+}
+
+func TestActivationPreservesInterfaceRejection(t *testing.T) {
+	response := activationResponseFixture(t)
+	response.InterfaceData = []*dcom.InterfacePointer{nil}
+	response.Results = []int32{-2147467262} // E_NOINTERFACE
+	epm := &activationFailureConn{
+		bind:   func(context.Context) error { return nil },
+		invoke: func(_ context.Context, op dcerpc.Operation) error { return operationResponse(op, response) },
+		close:  func(context.Context) error { return nil },
+	}
+	_, err := activateWithDial(
+		t.Context(),
+		ServerConfig{CLSID: opcEnumCLSID},
+		iopcServerIID,
+		func(context.Context, string, ...dcerpc.Option) (dcerpc.Conn, error) { return epm, nil },
+	)
+	hr, ok := errors.AsType[*HRESULTError](err)
+	if !ok || hr.Code != 0x80004002 || hr.Operation != "RemoteActivation interface" {
+		t.Fatalf("lost interface rejection: %v", err)
+	}
+}
+
+func TestActivationReleasesReferenceOnEndpointCloseFailure(t *testing.T) {
+	setup, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	response := activationResponseFixture(t)
+	epmErr := errors.New("endpoint mapper close failed")
+	epmCloses := 0
+	epm := &activationFailureConn{
+		bind:   func(context.Context) error { return nil },
+		invoke: func(_ context.Context, op dcerpc.Operation) error { return operationResponse(op, response) },
+		close:  func(context.Context) error { epmCloses++; cancel(); return epmErr },
+	}
+	release := &serverReleaseConn{releaseErr: io.EOF, closeErr: io.ErrClosedPipe}
+	binds, closes := 0, 0
+	object := &activationFailureConn{
+		bind: func(context.Context) error { binds++; return nil },
+		invoke: func(ctx context.Context, op dcerpc.Operation) error {
+			if ctx.Err() != nil {
+				t.Fatal("cleanup context was canceled")
+			}
+			return (&serverReleaseBinding{owner: release}).Invoke(ctx, op)
+		},
+		close: func(context.Context) error { closes++; return release.closeErr },
+	}
+	dials := 0
+	conn, err := activateWithDial(
+		setup,
+		ServerConfig{CLSID: opcEnumCLSID},
+		iopcServerIID,
+		func(context.Context, string, ...dcerpc.Option) (dcerpc.Conn, error) {
+			dials++
+			if dials == 1 {
+				return epm, nil
+			}
+			return object, nil
+		},
+	)
+	if conn != nil || !errors.Is(err, epmErr) || !errors.Is(err, io.EOF) ||
+		!errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("lost failure: %v", err)
+	}
+	if epmCloses != 1 || closes != 1 || binds != 2 || len(release.events) != 1 ||
+		release.deadline.IsZero() ||
+		len(release.request.InterfaceReferences) != 1 ||
+		release.request.InterfaceReferences[0].PublicReferencesCount != 1 {
+		t.Fatalf(
+			"unexpected cleanup: closes=%d/%d binds=%d release=%+v",
+			epmCloses,
+			closes,
+			binds,
+			release,
+		)
+	}
 }

@@ -148,14 +148,14 @@ func readProperties(
 	ipid *dcom.IPID,
 	id string,
 ) ([]ItemProperty, error) {
+	query := &props.QueryAvailablePropertiesRequest{This: orpcThis(), ItemID: id}
 	available := &availablePropertiesResponse{}
 	if err := conn.Invoke(
 		ctx,
 		&opcOp{
-			opNum:       3,
-			interfaceID: props.ItemPropertiesSyntaxUUID,
-			req:         &propertyRequest{id: id},
-			resp:        available,
+			rpcMethod: query,
+			req:       query,
+			resp:      available,
 		},
 		dcom.WithIPID(ipid),
 	); err != nil {
@@ -168,14 +168,18 @@ func readProperties(
 	if len(result) == 0 {
 		return result, nil
 	}
+	get := &props.GetItemPropertiesRequest{
+		This:        orpcThis(),
+		ItemID:      id,
+		PropertyIDs: available.PropertyIDs,
+	}
 	values := &propertyValuesResponse{count: len(result)}
 	if err := conn.Invoke(
 		ctx,
 		&opcOp{
-			opNum:       4,
-			interfaceID: props.ItemPropertiesSyntaxUUID,
-			req:         &propertyRequest{id: id, ids: available.PropertyIDs},
-			resp:        values,
+			rpcMethod: get,
+			req:       get,
+			resp:      values,
 		},
 		dcom.WithIPID(ipid),
 	); err != nil {

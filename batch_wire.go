@@ -78,9 +78,9 @@ type batchReadRequest struct {
 }
 
 func (r *batchReadRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	source := binding.DataSource(2)
+	source := binding.DataSourceDevice
 	if r.cache {
-		source = 1
+		source = binding.DataSourceCache
 	}
 	return (&syncio.ReadRequest{This: orpcThis(), Source: source, Server: r.handles}).MarshalNDR(
 		ctx,

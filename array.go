@@ -57,11 +57,21 @@ func arrayCount(bounds []ArrayBound) (int, error) {
 	if len(bounds) == 0 || len(bounds) > 32 {
 		return 0, errors.New("SAFEARRAY requires 1..32 dimensions")
 	}
-	count := uint64(1)
+	empty := false
 	for _, b := range bounds {
-		if b.Count > 0 && int64(b.Lower)+int64(b.Count)-1 > math.MaxInt32 {
+		if b.Count == 0 {
+			empty = true
+			continue
+		}
+		if int64(b.Lower)+int64(b.Count)-1 > math.MaxInt32 {
 			return 0, errors.New("SAFEARRAY upper bound overflows int32")
 		}
+	}
+	if empty {
+		return 0, nil
+	}
+	count := uint64(1)
+	for _, b := range bounds {
 		count *= uint64(b.Count)
 		if count > 1<<20 {
 			return 0, errors.New("SAFEARRAY exceeds 1048576 elements")

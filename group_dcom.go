@@ -12,6 +12,8 @@ import (
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
+	statemgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcgroupstatemgt/v0"
+	serverbinding "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 )
 
 type registeredItem struct {
@@ -176,10 +178,9 @@ func (c *dcomConn) openPersistentGroup(
 	}
 	g.remoteClient = g.remoteClient.IPID(ctx, c.remoteUnknown)
 	response := &addGroupResp{}
-	if err := c.invokeDCOM(
+	if err := c.invokeServer(
 		ctx,
-		iopcServerIID.GUID(),
-		3,
+		&serverbinding.AddGroupRequest{},
 		&addGroupReq{
 			Name:            name,
 			Active:          1,
@@ -265,7 +266,7 @@ func (c *dcomConn) openPersistentGroup(
 	if err := c.retainObject(ctx, g.oid, ref.Flags); err != nil {
 		return g, fmt.Errorf("group keepalive: %w", err)
 	}
-	g.pinged = ref.Flags&0x1000 == 0
+	g.pinged = ref.Flags&sorfNoPing == 0
 	return g, nil
 }
 
@@ -370,10 +371,9 @@ func (c *dcomConn) setGroupActive(
 	if err := g.stateConn.Invoke(
 		ctx,
 		&opcOp{
-			opNum:       4,
-			interfaceID: iopcGroupStateMgtIID.GUID().UUID(),
-			req:         &groupStateRequest{active: active},
-			resp:        r,
+			rpcMethod: &statemgt.SetStateRequest{},
+			req:       &groupStateRequest{active: active},
+			resp:      r,
 		},
 		dcom.WithIPID(g.stateIPID),
 	); err != nil {
@@ -388,10 +388,9 @@ func (c *dcomConn) setGroupActive(
 // Retry only RemoveGroup: replaying RemoteRelease could decrement references twice.
 func (c *dcomConn) removeRemoteGroup(ctx context.Context, handle int) error {
 	r := &hresultResponse{}
-	err := c.invokeDCOM(
+	err := c.invokeServer(
 		ctx,
-		iopcServerIID.GUID(),
-		7,
+		&serverbinding.RemoveGroupRequest{},
 		&removeReadGroupRequest{handle: uint32(handle)},
 		r,
 	)

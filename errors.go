@@ -17,9 +17,9 @@ var (
 	ErrWriteOutcomeUnknown = errors.New("write outcome unknown")
 	// ErrWriteNotAttempted indicates no write RPC was attempted for this item.
 	ErrWriteNotAttempted = errors.New("write not attempted")
-	// ErrWriteAcknowledged indicates writing succeeded but subsequent cleanup failed.
+	// ErrWriteAcknowledged indicates writing succeeded but a subsequent step failed.
 	ErrWriteAcknowledged = errors.New(
-		"write acknowledged by server, but cleanup failed; do not blindly retry",
+		"write acknowledged by server",
 	)
 	// ErrItemNotRegistered indicates an ItemID has no handle in this group.
 	ErrItemNotRegistered = errors.New("item is not registered in this group")

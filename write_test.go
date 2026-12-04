@@ -86,8 +86,15 @@ func TestWriteValidation(t *testing.T) {
 	}
 	s := &Server{ctx: context.Background()}
 	for _, id := range []string{"", "a\x00b", "Pump.\xff", "Pump.\xc0\xaf"} {
-		if err := s.WriteItem(context.Background(), id, float32(1)); err == nil {
-			t.Fatal("accepted invalid ID")
+		if err := s.WriteItem(
+			context.Background(),
+			id,
+			float32(1),
+		); !errors.Is(
+			err,
+			ErrWriteNotAttempted,
+		) {
+			t.Fatalf("invalid ID: %v", err)
 		}
 	}
 }
@@ -167,5 +174,43 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				t.Errorf("explicit write must send handle 123 once at opnum 4: %+v", conn)
 			}
 		})
+	}
+}
+
+func TestSingleWritePreflightPreservesCause(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	srv := &Server{ctx: t.Context()}
+	if err := srv.WriteItem(
+		ctx,
+		"A",
+		int32(1),
+	); !errors.Is(err, context.Canceled) ||
+		!errors.Is(err, ErrWriteNotAttempted) {
+		t.Fatalf("canceled write: %v", err)
+	}
+	if err := srv.WriteItem(t.Context(), "A", math.NaN()); !errors.Is(err, ErrWriteNotAttempted) {
+		t.Fatalf("invalid value: %v", err)
+	}
+	srv.conn = &dcomConn{closed: true}
+	if err := srv.WriteItem(
+		t.Context(),
+		"A",
+		int32(1),
+	); !errors.Is(err, ErrClosed) ||
+		!errors.Is(err, ErrWriteNotAttempted) {
+		t.Fatalf("setup failure: %v", err)
+	}
+}
+
+func TestSingleWriteCanceledBeforeDispatch(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	conn := &writeConn{}
+	err := writeSingleValue(ctx, conn, &dcom.IPID{}, &addOneResponse{}, nil)
+	if conn.calls != 0 || !errors.Is(err, context.Canceled) ||
+		!errors.Is(err, ErrWriteNotAttempted) ||
+		errors.Is(err, ErrWriteOutcomeUnknown) {
+		t.Fatalf("calls=%d, error=%v", conn.calls, err)
 	}
 }

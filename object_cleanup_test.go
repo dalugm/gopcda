@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
 	"testing"
@@ -26,6 +27,13 @@ func (c *objectCleanupConnection) readItem(ctx context.Context, id string) (*Rea
 	return c.readItemWithBind(ctx, id, c.bind)
 }
 
+func (c *objectCleanupConnection) browseItemIDs(
+	ctx context.Context,
+	filter string,
+) ([]string, error) {
+	return c.browseItemIDsWithBind(ctx, filter, c.bind)
+}
+
 func (c *objectCleanupConnection) itemProperties(
 	ctx context.Context,
 	id string,
@@ -38,6 +46,8 @@ type objectCleanupState struct {
 	cleanupErr      error
 	readErr         error
 	emptyProperties bool
+	browseRequest   []byte
+	browsePointer   *dcom.InterfacePointer
 	reference       *dcom.InterfacePointer
 	closed          map[string]bool
 	released        bool
@@ -90,6 +100,13 @@ func (c *objectCleanupRPC) Invoke(
 		return errors.New("unexpected operation")
 	}
 	switch response := local.resp.(type) {
+	case *browseIDsResponse:
+		data, err := ndr.Marshal(local.req)
+		if err != nil {
+			return err
+		}
+		c.state.browseRequest = data
+		*response = browseIDsResponse{pointer: c.state.browsePointer, hresult: 1}
 	case *addGroupResp:
 		*response = addGroupResp{ServerHandle: 3, GroupIface: c.state.reference}
 	case *addOneResponse:
@@ -148,6 +165,8 @@ func newObjectCleanupServer(t *testing.T, failure string) (*Server, *objectClean
 		bind: func(_ context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
 			var role string
 			switch {
+			case iid.Equals(browseIID):
+				role = "browse"
 			case iid.Equals(rem.RemoteUnknownSyntaxV0_0.IfUUID):
 				role = "remote"
 			case iid.Equals(iopcItemMgtIID.GUID().UUID()):
@@ -163,6 +182,35 @@ func newObjectCleanupServer(t *testing.T, failure string) (*Server, *objectClean
 		},
 	}
 	return &Server{ctx: t.Context(), conn: conn}, state
+}
+
+func TestBrowseFilterWithoutMatchesReleasesReferences(t *testing.T) {
+	for _, tt := range []struct {
+		filter, wire   string
+		withEnumerator bool
+	}{
+		{"", "030000000100000000000000010000000000000000000000", false},
+		{"\u6cf5.*", "03000000040000000000000004000000f56c2e002a0000000000000000000000", true},
+	} {
+		server, state := newObjectCleanupServer(t, "")
+		if tt.withEnumerator {
+			pointer := groupSetupReference(t, 0)
+			copy(pointer.Data[8:], enumStringIID.EncodeBinary())
+			state.browsePointer = pointer
+		}
+		ids, err := server.BrowseItemIDsFiltered(t.Context(), tt.filter)
+		if err != nil || len(ids) != 0 {
+			t.Fatalf("empty browse (enumerator=%t): ids=%v, err=%v", tt.withEnumerator, ids, err)
+		}
+		// OPC_FLAT, UTF-16 filter including the terminator, and no type/access filters.
+		if len(state.browseRequest) < 32 ||
+			hex.EncodeToString(state.browseRequest[32:]) != tt.wire {
+			t.Fatalf("unexpected browse request: %x", state.browseRequest)
+		}
+		if !state.released || !state.closed["remote"] || !state.closed["browse"] {
+			t.Fatalf("incomplete cleanup: %+v", state)
+		}
+	}
 }
 
 func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {

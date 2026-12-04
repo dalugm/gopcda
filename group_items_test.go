@@ -164,8 +164,8 @@ func (c *itemRemovalConn) Invoke(
 	if !ok {
 		return c.batchConn.Invoke(ctx, op, opts...)
 	}
-	if a.opNum != 5 {
-		return fmt.Errorf("RemoveItems opnum = %d, want 5", a.opNum)
+	if a.OpNum() != 5 {
+		return fmt.Errorf("RemoveItems opnum = %d, want 5", a.OpNum())
 	}
 	c.removeCalls++
 	c.removed = append(c.removed, a.req.(*batchRemoveRequest).handles...)

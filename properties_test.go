@@ -153,8 +153,14 @@ func (c *propertyRPC) Invoke(
 	var response ndr.Marshaler
 	switch op.OpNum() {
 	case 3:
+		if op.OpName() != "/IOPCItemProperties/v0/QueryAvailableProperties" {
+			return errors.New("wrong query method name")
+		}
 		response = c.available
 	case 4:
+		if op.OpName() != "/IOPCItemProperties/v0/GetItemProperties" {
+			return errors.New("wrong property read method name")
+		}
 		response = c.values
 	default:
 		return errors.New("unexpected operation")
@@ -341,7 +347,13 @@ func TestPropertyWireRejectsTruncationAndExcessCounts(t *testing.T) {
 }
 
 func TestPropertyRequestPreservesUnicodeItemID(t *testing.T) {
-	wire, err := ndr.Marshal(&propertyRequest{id: "A\U0001f680", ids: []uint32{101}})
+	wire, err := ndr.Marshal(
+		&props.GetItemPropertiesRequest{
+			This:        orpcThis(),
+			ItemID:      "A\U0001f680",
+			PropertyIDs: []uint32{101},
+		},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}

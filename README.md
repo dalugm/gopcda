@@ -183,6 +183,8 @@ DATE timezone semantics and CLI input formats.
   scripts can test `qualityClass == "good"` instead of the former `qualityGood`.
 - Writes are never automatically retried. Distinguish `ErrWriteNotAttempted` from
   `ErrWriteOutcomeUnknown`; the latter may already have changed the device.
+  For single-item writes, `ErrWriteAcknowledged` means the server confirmed
+  the value before a later cleanup or CLI output error.
 - Calls within a group are serialized, without a FIFO guarantee. The caller owns
   scheduling, logging, secret storage, and reconnection.
 - Always close sessions; `Close(ctx)` reports cleanup failures.
