@@ -3,7 +3,7 @@ module github.com/dalugm/gopcda
 go 1.26.0
 
 require (
-	github.com/oiweiwei/go-msrpc v1.6.6
+	github.com/oiweiwei/go-msrpc v1.6.7
 	github.com/oiweiwei/go-opcda v0.7.0
 )
 
