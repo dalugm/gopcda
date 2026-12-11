@@ -65,13 +65,13 @@ func TestCollectItemIDs(t *testing.T) {
 			if n == 1 {
 				return &enumNextResponse{values: []string{"B", "A"}, fetched: 2}, nil
 			}
-			return &enumNextResponse{values: []string{"A", "C"}, fetched: 2, hresult: 1}, nil
+			return &enumNextResponse{values: []string{"A", "C"}, fetched: 2, hresult: sFalse}, nil
 		},
 	)
 	if err != nil || !reflect.DeepEqual(ids, []string{"A", "B", "C"}) || n != 2 {
 		t.Fatalf("%v %v %d", ids, err, n)
 	}
-	for _, r := range []*enumNextResponse{{}, {hresult: -1}, {values: []string{""}, fetched: 1, hresult: 1}} {
+	for _, r := range []*enumNextResponse{{}, {hresult: -1}, {values: []string{""}, fetched: 1, hresult: sFalse}} {
 		if _, err := collectItemIDs(
 			context.Background(),
 			func(context.Context) (*enumNextResponse, error) { return r, nil },

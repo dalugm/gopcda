@@ -144,7 +144,7 @@ func (c *objectCleanupRPC) Invoke(
 			return err
 		}
 		c.state.browseRequest = data
-		*response = browseIDsResponse{pointer: c.state.browsePointer, hresult: 1}
+		*response = browseIDsResponse{pointer: c.state.browsePointer, hresult: sFalse}
 		if c.state.hasMatches {
 			response.hresult = 0
 		}
@@ -152,7 +152,7 @@ func (c *objectCleanupRPC) Invoke(
 		if c.state.readErr != nil {
 			return c.state.readErr
 		}
-		response.hresult = 1
+		response.hresult = sFalse
 	case *addGroupResp:
 		*response = addGroupResp{ServerHandle: 3, GroupIface: c.state.reference}
 	case *addOneResponse:
@@ -192,7 +192,7 @@ func (c *objectCleanupRPC) Invoke(
 			return err
 		}
 		return operationResponse(op, &props.GetItemPropertiesResponse{
-			That: &dcom.ORPCThat{}, Count: 2, Return: 1,
+			That: &dcom.ORPCThat{}, Count: 2, Return: sFalse,
 			Data: []*oaut.Variant{value, {}}, Errors: []int32{0, -1073479165},
 		})
 	default:
@@ -205,7 +205,7 @@ func newObjectCleanupServer(t *testing.T, failure string) (*Server, *objectClean
 	t.Helper()
 	state := &objectCleanupState{
 		queryOXID: 1, failure: failure, cleanupErr: errors.New("cleanup failed"),
-		reference: groupSetupReference(t, 0x1000), closed: make(map[string]bool),
+		reference: groupSetupReference(t, sorfNoPing), closed: make(map[string]bool),
 	}
 	conn := &objectCleanupConnection{
 		dcomConn: &dcomConn{

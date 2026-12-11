@@ -50,22 +50,23 @@ package opcda
 // description; the caller retains the original quality for those details.
 // The reserved primary class is not treated as Good, Bad, or Uncertain.
 func QualityDescription(q int16) string {
-	switch uint16(q) & 0xfc {
-	case 0x00:
+	const statusMask = 0xfc // OPC_STATUS_MASK includes the quality class and sub-status.
+	switch uint16(q) & statusMask {
+	case QualityBad:
 		return "Bad (non-specific)"
-	case 0x04:
+	case QualityBadConfigError:
 		return "Bad (configuration error)"
-	case 0x08:
+	case QualityBadNotConnected:
 		return "Bad (not connected)"
-	case 0x0c:
+	case QualityBadDeviceFailure:
 		return "Bad (device failure)"
 	case 0x10:
 		return "Bad (sensor failure)"
-	case 0x14:
+	case QualityBadLastValue:
 		return "Bad (last known value)"
-	case 0x18:
+	case QualityBadCommFailure:
 		return "Bad (communication failure)"
-	case 0x1c:
+	case QualityBadOutOfService:
 		return "Bad (out of service)"
 	case 0x20:
 		return "Bad (waiting for initial value)"
@@ -77,7 +78,7 @@ func QualityDescription(q int16) string {
 		return "Uncertain (engineering units exceeded)"
 	case 0x58:
 		return "Uncertain (sub-normal)"
-	case 0xd8:
+	case QualityGoodLocalOverride:
 		return "Good (local override)"
 	}
 	switch {

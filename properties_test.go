@@ -42,7 +42,7 @@ func TestPropertyExtendedValuesAndPartialFailure(t *testing.T) {
 	}
 	c := &propertyRPC{
 		available: &props.QueryAvailablePropertiesResponse{That: &dcom.ORPCThat{}},
-		values:    &props.GetItemPropertiesResponse{That: &dcom.ORPCThat{}, Return: 1},
+		values:    &props.GetItemPropertiesResponse{That: &dcom.ORPCThat{}, Return: sFalse},
 	}
 	for i, value := range values {
 		v, err := writeVariant(value)
@@ -105,7 +105,7 @@ func TestUnsupportedCOMPropertyPreservesSiblingAndHRESULT(t *testing.T) {
 			Count:  3,
 			Data:   []*oaut.Variant{good, unknown, unknown},
 			Errors: []int32{0, 0, -1073479165},
-			Return: 1,
+			Return: sFalse,
 		},
 	}
 	got, err := readProperties(t.Context(), c, nil, "Pump.Value")
@@ -197,7 +197,7 @@ func TestItemPropertiesPreserveDescriptionAndPartialErrors(t *testing.T) {
 				Count:  2,
 				Data:   []*oaut.Variant{v, {}},
 				Errors: []int32{0, -1073479165},
-				Return: 1,
+				Return: sFalse,
 			},
 		}
 		c.wantIPID = &dcom.IPID{Data1: 123}

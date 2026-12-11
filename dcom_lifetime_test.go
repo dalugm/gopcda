@@ -54,7 +54,7 @@ func newCloseFixture(t *testing.T) closeFixture {
 	f := closeFixture{
 		conn: &dcomConn{
 			rpcCtx: lifetime, rpcCancel: cancel, serverConn: serverConn,
-			serverFlags: 0x1000, groups: make(map[int]*persistentGroup),
+			serverFlags: sorfNoPing, groups: make(map[int]*persistentGroup),
 		},
 		transports: []*closeTransport{serverConn},
 		ping:       &lifecyclePingConn{},

@@ -51,7 +51,7 @@ func (c *batchConn) Invoke(
 		r.errors = make([]int32, len(req.handles))
 		if len(r.errors) > 1 {
 			r.errors[1] = int32(-1073479674)
-			r.hresult = 1
+			r.hresult = sFalse
 		}
 	case *batchAddResponse:
 		req := call.req.(*batchAddRequest)
@@ -61,7 +61,7 @@ func (c *batchConn) Invoke(
 			r.items[i] = addOneResponse{handle: req.clients[i], rights: 3}
 			if id == "missing" {
 				r.errors[i] = -1
-				r.hresult = 1
+				r.hresult = sFalse
 			}
 		}
 	}

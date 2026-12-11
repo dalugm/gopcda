@@ -65,7 +65,7 @@ func (w *recoveryRPC) Invoke(
 		for i, id := range call.req.(*batchAddRequest).ids {
 			if id == w.reject {
 				r.errors[i] = -1073479673
-				r.hresult = 1
+				r.hresult = sFalse
 			}
 		}
 	case *batchRemoveResponse:

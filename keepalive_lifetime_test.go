@@ -188,7 +188,7 @@ func TestKeepaliveBindingFailureDoesNotPublishPinger(t *testing.T) {
 }
 
 func TestNoPingServerCanRetainGroups(t *testing.T) {
-	c := &dcomConn{rpcCtx: t.Context(), serverOID: 7, serverFlags: 0x1000}
+	c := &dcomConn{rpcCtx: t.Context(), serverOID: 7, serverFlags: sorfNoPing}
 	wire := &lifecyclePingConn{}
 	if err := c.startKeepalive(t.Context(), func(ctx context.Context) (dcerpc.Conn, error) {
 		wire.lifetime = ctx

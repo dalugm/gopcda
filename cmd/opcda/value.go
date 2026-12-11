@@ -9,6 +9,7 @@ import (
 	"time"
 
 	opcda "github.com/dalugm/gopcda"
+	"github.com/dalugm/gopcda/internal/automation"
 )
 
 func parseAutomationValue(text, kind string) (any, error) {
@@ -74,8 +75,11 @@ func parseAutomationValue(text, kind string) (any, error) {
 			}
 			return opcda.Currency(n.Int64()), nil
 		}
-		if scale > 28 || n.BitLen() > 96 {
-			return nil, errors.New("decimal requires a 96-bit coefficient and scale at most 28")
+		if scale > automation.MaxDecimalScale || n.BitLen() > 96 {
+			return nil, fmt.Errorf(
+				"decimal requires a 96-bit coefficient and scale at most %d",
+				automation.MaxDecimalScale,
+			)
 		}
 		lo := n.Uint64()
 		hi := new(big.Int).Rsh(n, 64).Uint64()

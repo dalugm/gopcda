@@ -54,7 +54,7 @@ func (r *enumNextResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error
 	if r.hresult == 0 && r.fetched != r.requested {
 		return errors.New("IEnumString: S_OK without a full batch")
 	}
-	if r.hresult == 1 && r.fetched >= r.requested {
+	if r.hresult == sFalse && r.fetched >= r.requested {
 		return errors.New("IEnumString: S_FALSE without a partial batch")
 	}
 	return nil

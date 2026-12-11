@@ -145,7 +145,7 @@ func collectItemIDs(
 		if batch == nil {
 			return nil, errors.New("IEnumString: missing response")
 		}
-		if batch.hresult != 0 && batch.hresult != 1 {
+		if batch.hresult != 0 && batch.hresult != sFalse {
 			return nil, hresultError("IEnumString", "", batch.hresult)
 		}
 		if batch.fetched != uint32(len(batch.values)) {
@@ -159,7 +159,7 @@ func collectItemIDs(
 			seen[id] = struct{}{}
 		}
 		// S_FALSE still carries the final partial batch.
-		if batch.hresult == 1 {
+		if batch.hresult == sFalse {
 			break
 		}
 		if len(seen) > before {
@@ -391,11 +391,11 @@ func (c *dcomConn) enumerateItemIDs(
 	); err != nil {
 		return nil, fmt.Errorf("request browse enumerator (BrowseOPCItemIDs): %w", err)
 	}
-	if browse.hresult != 0 && browse.hresult != 1 {
+	if browse.hresult != 0 && browse.hresult != sFalse {
 		return nil, hresultError("BrowseOPCItemIDs", "", browse.hresult)
 	}
 	// S_FALSE means no matches; some servers omit the empty enumerator.
-	if browse.hresult == 1 && browse.pointer == nil {
+	if browse.hresult == sFalse && browse.pointer == nil {
 		return []string{}, nil
 	}
 	std, err := decodeStandardReference(browse.pointer, enumStringIID)
@@ -408,7 +408,7 @@ func (c *dcomConn) enumerateItemIDs(
 		)
 	}
 	*refs = append(*refs, remoteReference(std))
-	if browse.hresult == 1 {
+	if browse.hresult == sFalse {
 		return []string{}, nil
 	}
 	if std.Flags&sorfNoPing == 0 {

@@ -8,6 +8,8 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 )
 
+const maxArrayElements = 1 << 20
+
 // ArrayBound describes one SAFEARRAY dimension. Count is the number of elements.
 type ArrayBound struct {
 	Lower int32  `json:"lower"`
@@ -73,8 +75,8 @@ func arrayCount(bounds []ArrayBound) (int, error) {
 	count := uint64(1)
 	for _, b := range bounds {
 		count *= uint64(b.Count)
-		if count > 1<<20 {
-			return 0, errors.New("SAFEARRAY exceeds 1048576 elements")
+		if count > maxArrayElements {
+			return 0, fmt.Errorf("SAFEARRAY exceeds %d elements", maxArrayElements)
 		}
 	}
 	return int(count), nil

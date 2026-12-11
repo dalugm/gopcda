@@ -237,7 +237,7 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 						}
 						response.errors[0] = test.hresult
 						if test.hresult < 0 {
-							response.hresult = 1
+							response.hresult = sFalse
 						}
 					}
 					return nil

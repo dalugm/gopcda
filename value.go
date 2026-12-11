@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dalugm/gopcda/internal/automation"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 )
 
@@ -29,6 +30,10 @@ type Decimal struct {
 	Negative bool
 }
 
+const decimalNegativeSign = 0x80
+
+var errDecimalScale = fmt.Errorf("DECIMAL scale exceeds %d", automation.MaxDecimalScale)
+
 func (v Decimal) String() string {
 	n := new(big.Int).SetUint64(uint64(v.Hi))
 	n.Lsh(n, 64)
@@ -44,8 +49,8 @@ func (v Decimal) String() string {
 
 // MarshalJSON emits an exact decimal string, rejecting invalid scales.
 func (v Decimal) MarshalJSON() ([]byte, error) {
-	if v.Scale > 28 {
-		return nil, errors.New("DECIMAL scale exceeds 28")
+	if v.Scale > automation.MaxDecimalScale {
+		return nil, errDecimalScale
 	}
 	return json.Marshal(v.String())
 }
@@ -92,12 +97,12 @@ func writeExtendedValue(value any, depth int) (*oaut.Variant, error) {
 			Currency: &oaut.Currency{Int64: int64(x)},
 		}
 	case Decimal:
-		if x.Scale > 28 {
-			return nil, errors.New("DECIMAL scale exceeds 28")
+		if x.Scale > automation.MaxDecimalScale {
+			return nil, errDecimalScale
 		}
 		var sign uint8
 		if x.Negative {
-			sign = 0x80
+			sign = decimalNegativeSign
 		}
 		v.VT = VTDecimal
 		v.Size = 5

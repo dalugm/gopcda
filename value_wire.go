@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
@@ -52,8 +53,8 @@ func (r valueReader) ReadSize(n *uint64) error {
 	if err := r.Reader.ReadSize(n); err != nil {
 		return err
 	}
-	if *n > 1<<20 {
-		return errors.New("automation array count exceeds 1048576")
+	if *n > maxArrayElements {
+		return fmt.Errorf("automation array count exceeds %d", maxArrayElements)
 	}
 	return nil
 }

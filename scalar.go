@@ -8,6 +8,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/dalugm/gopcda/internal/automation"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
 )
@@ -164,14 +165,15 @@ func scalarValueDepth(v *oaut.Variant, depth int) (any, error) {
 		return Currency(value.Int64), nil
 	case VTDecimal:
 		value, ok := v.VarUnion.GetValue().(*oaut.Decimal)
-		if !ok || value == nil || value.Scale > 28 || (value.Sign != 0 && value.Sign != 0x80) {
+		if !ok || value == nil || value.Scale > automation.MaxDecimalScale ||
+			(value.Sign != 0 && value.Sign != decimalNegativeSign) {
 			return nil, errors.New("invalid VARIANT_DECIMAL")
 		}
 		return Decimal{
 			Hi:       value.Hi32,
 			Lo:       value.Lo64,
 			Scale:    value.Scale,
-			Negative: value.Sign == 0x80,
+			Negative: value.Sign == decimalNegativeSign,
 		}, nil
 	case VTError:
 		value, ok := v.VarUnion.GetValue().(int32)

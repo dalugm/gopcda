@@ -144,7 +144,7 @@ func TestPersistentGroupSetupCancellationReleasesReferences(t *testing.T) {
 				defer cancel()
 				server := &groupSetupConn{
 					lifetime:       t.Context(),
-					groupReference: groupSetupReference(t, 0x1000),
+					groupReference: groupSetupReference(t, sorfNoPing),
 				}
 				c := &dcomConn{
 					rpcCtx:        t.Context(),
@@ -201,7 +201,7 @@ func TestPersistentGroupSetupCancellationReleasesReferences(t *testing.T) {
 
 func TestPersistentGroupSetupErrorPrecedesCleanupTimeout(t *testing.T) {
 	server := &groupSetupConn{
-		lifetime: t.Context(), groupReference: groupSetupReference(t, 0x1000),
+		lifetime: t.Context(), groupReference: groupSetupReference(t, sorfNoPing),
 	}
 	c := &dcomConn{
 		rpcCtx: t.Context(), serverConn: server, serverOXID: 1,
@@ -227,7 +227,7 @@ func TestPersistentGroupTransportsSurviveSetupContext(t *testing.T) {
 		defer cancel()
 		server := &groupSetupConn{
 			lifetime:       t.Context(),
-			groupReference: groupSetupReference(t, 0x1000),
+			groupReference: groupSetupReference(t, sorfNoPing),
 		}
 		c := &dcomConn{
 			rpcCtx:        t.Context(),

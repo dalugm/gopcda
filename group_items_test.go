@@ -55,7 +55,7 @@ func TestGroupAddItemsPreservesRegistrationMetadata(t *testing.T) {
 					AccessRights:      metadata.rights,
 				}
 				if id == "missing" {
-					response.Return = 1 // S_FALSE must preserve successful siblings.
+					response.Return = sFalse // S_FALSE must preserve successful siblings.
 					response.Errors[i] = -1073479673
 					item.CanonicalDataType, item.AccessRights = VTR8, AccessRead|AccessWrite
 				}
@@ -225,7 +225,7 @@ func TestGroupRemoveItemsKeepsPerItemFailures(t *testing.T) {
 	if _, err := g.AddItems(context.Background(), []string{"A", "B"}); err != nil {
 		t.Fatal(err)
 	}
-	wire.remove = func(r *batchRemoveResponse) { r.errors[1] = -1073479679; r.hresult = 1 }
+	wire.remove = func(r *batchRemoveResponse) { r.errors[1] = -1073479679; r.hresult = sFalse }
 	out, err := g.RemoveItems(context.Background(), []string{"A", "B"})
 	var hr *HRESULTError
 	if err != nil || out["A"] != nil || !errors.As(out["B"], &hr) {
