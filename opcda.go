@@ -62,6 +62,11 @@ type ServerConfig struct {
 	// are invalid. Setup/call contexts and internal cleanup/keepalive deadlines
 	// remain independent and may expire sooner.
 	NetworkTimeout time.Duration
+	// AutoReconnect restores a previously connected session and its persistent
+	// groups after a disconnect. Recovery starts after the old session closes
+	// and waits five seconds between failed attempts. Connect returns initial
+	// setup errors directly. In-flight operations, including writes, are never replayed.
+	AutoReconnect bool
 }
 
 func (c ServerConfig) String() string {

@@ -17,6 +17,9 @@ import (
 // SORF_NOPING in a DCOM STDOBJREF exempts the object from pinging.
 const sorfNoPing = 0x1000
 
+// OR_INVALID_SET means the resolver no longer has this ping set.
+const orInvalidSet = 0x778
+
 type objectPinger struct {
 	gate      chan struct{}
 	errMu     sync.RWMutex
@@ -26,13 +29,18 @@ type objectPinger struct {
 	sequence  uint16
 	objects   map[uint64]int
 	err       error
+	failed    chan struct{}
 	cancel    context.CancelFunc
 	rpcCancel context.CancelFunc
 	done      chan struct{}
 }
 
 func newObjectPinger() *objectPinger {
-	p := &objectPinger{gate: make(chan struct{}, 1), objects: make(map[uint64]int)}
+	p := &objectPinger{
+		gate:    make(chan struct{}, 1),
+		objects: make(map[uint64]int),
+		failed:  make(chan struct{}),
+	}
 	p.gate <- struct{}{}
 	return p
 }
@@ -124,13 +132,17 @@ func (c *dcomConn) retainObject(ctx context.Context, oid uint64, flags uint32) e
 	if flags&sorfNoPing != 0 {
 		return nil
 	}
-	c.pingMu.Lock()
-	p := c.pinger
-	c.pingMu.Unlock()
+	p := c.objectPinger()
 	if p == nil {
 		return errors.New("DCOM keepalive is not initialized")
 	}
 	return p.add(ctx, oid)
+}
+
+func (c *dcomConn) objectPinger() *objectPinger {
+	c.pingMu.Lock()
+	defer c.pingMu.Unlock()
+	return c.pinger
 }
 
 func (p *objectPinger) change(ctx context.Context, add, del []uint64) error {
@@ -151,6 +163,9 @@ func (p *objectPinger) change(ctx context.Context, add, del []uint64) error {
 		},
 	)
 	if err != nil {
+		if r != nil && r.Return == orInvalidSet {
+			p.forgetSet()
+		}
 		err = fmt.Errorf("DCOM ComplexPing: %w", err)
 		p.setError(err)
 		return err
@@ -180,9 +195,7 @@ func (p *objectPinger) add(ctx context.Context, oid uint64) error {
 }
 
 func (c *dcomConn) releaseObject(ctx context.Context, oid uint64) error {
-	c.pingMu.Lock()
-	p := c.pinger
-	c.pingMu.Unlock()
+	p := c.objectPinger()
 	if p == nil {
 		return nil
 	}
@@ -190,6 +203,41 @@ func (c *dcomConn) releaseObject(ctx context.Context, oid uint64) error {
 		return err
 	}
 	defer p.release()
+	return p.remove(ctx, oid)
+}
+
+// Once a group or enumerator is retired, the session owns its final ping
+// release even if the caller stops waiting. Close drains these releases
+// before deleting the remaining ping set.
+func (c *dcomConn) releaseRetiredObject(ctx context.Context, oid uint64) error {
+	c.groupsMu.Lock()
+	if c.closed {
+		c.groupsMu.Unlock()
+		return c.releaseObject(ctx, oid)
+	}
+	p := c.objectPinger()
+	done := make(chan error, 1)
+	c.groupOps.Go(func() {
+		if err := p.acquire(c.rpcCtx); err != nil {
+			done <- err
+			return
+		}
+		defer p.release()
+		call, cancel := cleanupContext()
+		defer cancel()
+		done <- p.remove(call, oid)
+	})
+	c.groupsMu.Unlock()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// The caller holds the ping gate.
+func (p *objectPinger) remove(ctx context.Context, oid uint64) error {
 	if p.objects[oid] > 1 {
 		p.objects[oid]--
 		return nil
@@ -201,6 +249,9 @@ func (c *dcomConn) releaseObject(ctx context.Context, oid uint64) error {
 		return err
 	}
 	delete(p.objects, oid)
+	if len(p.objects) == 0 {
+		p.forgetSet()
+	}
 	return nil
 }
 
@@ -219,7 +270,10 @@ func (p *objectPinger) run(ctx context.Context) {
 				continue
 			}
 			if p.set != 0 {
-				_, err := p.client.SimplePing(call, &exporter.SimplePingRequest{SetID: p.set})
+				reply, err := p.client.SimplePing(call, &exporter.SimplePingRequest{SetID: p.set})
+				if reply != nil && reply.Return == orInvalidSet {
+					p.forgetSet()
+				}
 				if err != nil && ctx.Err() == nil {
 					p.setError(fmt.Errorf("DCOM keepalive failed; reconnect: %w", err))
 				}
@@ -229,7 +283,30 @@ func (p *objectPinger) run(ctx context.Context) {
 		}
 	}
 }
-func (p *objectPinger) setError(err error) { p.errMu.Lock(); p.err = err; p.errMu.Unlock() }
+
+// A new set starts with SetID 0 and sequence 1 on its first ComplexPing.
+// The caller holds the ping gate.
+func (p *objectPinger) forgetSet() {
+	p.set = 0
+	p.sequence = 0
+	clear(p.objects)
+}
+
+func (p *objectPinger) setError(err error) {
+	p.errMu.Lock()
+	defer p.errMu.Unlock()
+	if p.err == nil {
+		p.err = err
+		close(p.failed)
+	}
+}
+
+func (c *dcomConn) sessionFailure() <-chan struct{} {
+	if p := c.pingHealth.Load(); p != nil {
+		return p.failed
+	}
+	return nil
+}
 
 func (p *objectPinger) healthError() error { p.errMu.RLock(); defer p.errMu.RUnlock(); return p.err }
 

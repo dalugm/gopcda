@@ -6,7 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
@@ -14,6 +17,8 @@ import (
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
+	browse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
 
@@ -42,16 +47,18 @@ func (c *objectCleanupConnection) itemProperties(
 }
 
 type objectCleanupState struct {
-	failure         string
-	cleanupErr      error
-	readErr         error
-	emptyProperties bool
-	browseRequest   []byte
-	browsePointer   *dcom.InterfacePointer
-	reference       *dcom.InterfacePointer
-	closed          map[string]bool
-	released        bool
-	removed         bool
+	hasMatches        bool
+	failure           string
+	cleanupErr        error
+	readErr           error
+	emptyProperties   bool
+	organizationReply []byte
+	browseRequest     []byte
+	browsePointer     *dcom.InterfacePointer
+	reference         *dcom.InterfacePointer
+	closed            map[string]bool
+	released          bool
+	removed           bool
 }
 
 type objectCleanupRPC struct {
@@ -100,13 +107,29 @@ func (c *objectCleanupRPC) Invoke(
 		return errors.New("unexpected operation")
 	}
 	switch response := local.resp.(type) {
+	case *browse.QueryOrganizationResponse:
+		if c.role != "browse" || op.OpNum() != 3 {
+			return errors.New("unexpected query organization operation")
+		}
+		return ndr.Unmarshal(c.state.organizationReply, response)
 	case *browseIDsResponse:
+		if c.state.failure == "request enumerator" {
+			return context.DeadlineExceeded
+		}
 		data, err := ndr.Marshal(local.req)
 		if err != nil {
 			return err
 		}
 		c.state.browseRequest = data
 		*response = browseIDsResponse{pointer: c.state.browsePointer, hresult: 1}
+		if c.state.hasMatches {
+			response.hresult = 0
+		}
+	case *enumNextResponse:
+		if c.state.readErr != nil {
+			return c.state.readErr
+		}
+		response.hresult = 1
 	case *addGroupResp:
 		*response = addGroupResp{ServerHandle: 3, GroupIface: c.state.reference}
 	case *addOneResponse:
@@ -165,6 +188,8 @@ func newObjectCleanupServer(t *testing.T, failure string) (*Server, *objectClean
 		bind: func(_ context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
 			var role string
 			switch {
+			case iid.Equals(enumStringIID):
+				role = "enumerator"
 			case iid.Equals(browseIID):
 				role = "browse"
 			case iid.Equals(rem.RemoteUnknownSyntaxV0_0.IfUUID):
@@ -182,6 +207,53 @@ func newObjectCleanupServer(t *testing.T, failure string) (*Server, *objectClean
 		},
 	}
 	return &Server{ctx: t.Context(), conn: conn}, state
+}
+
+func TestQueryOrganization(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		kind binding.NamespaceType
+		hr   int32
+		want NamespaceOrganization
+	}{
+		{"flat", binding.NamespaceTypeFlat, 0, NamespaceFlat},
+		{"hierarchical", binding.NamespaceTypeHierarchial, 0, NamespaceHierarchical},
+		{"unknown", 7, 0, ""},
+		{"HRESULT", binding.NamespaceTypeFlat, -1, ""},
+		{"truncated", binding.NamespaceTypeFlat, 0, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, state := newObjectCleanupServer(t, "")
+			conn := server.conn.(*objectCleanupConnection)
+			wire, err := ndr.Marshal(
+				&browse.QueryOrganizationResponse{
+					That:          &dcom.ORPCThat{},
+					NamespaceType: tt.kind,
+					Return:        tt.hr,
+				},
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.name == "truncated" {
+				wire = wire[:len(wire)-1]
+			}
+			state.organizationReply = wire
+			got, err := withBrowseInterface(
+				t.Context(),
+				conn.dcomConn,
+				conn.bind,
+				func(rpc dcerpc.Conn, ipid *dcom.IPID, _ *[]*dcom.RemoteInterfaceReference) (NamespaceOrganization, error) {
+					return queryOrganization(t.Context(), rpc, ipid)
+				},
+			)
+			if got != tt.want || (err != nil) != (tt.want == "") || !state.released ||
+				!state.closed["browse"] ||
+				state.browseRequest != nil {
+				t.Fatalf("got %q, err=%v, state=%+v", got, err, state)
+			}
+		})
+	}
 }
 
 func TestBrowseFilterWithoutMatchesReleasesReferences(t *testing.T) {
@@ -288,5 +360,142 @@ func TestItemPropertiesPreserveEmptyResultAfterCleanupFailure(t *testing.T) {
 	result, err := server.ItemProperties(t.Context(), "Pump.Value")
 	if result == nil || len(result) != 0 || !errors.Is(err, state.cleanupErr) {
 		t.Fatalf("lost empty property result: %+v, %v", result, err)
+	}
+}
+
+func TestEnumerationObjectLifetime(t *testing.T) {
+	for _, mode := range []string{"ping", "no ping", "canceled"} {
+		t.Run(mode, func(t *testing.T) {
+			server, state := newObjectCleanupServer(t, "")
+			flags := uint32(0)
+			if mode == "no ping" {
+				flags = sorfNoPing
+			}
+			state.browsePointer = groupSetupReference(t, flags)
+			copy(state.browsePointer.Data[8:], enumStringIID.EncodeBinary())
+			state.hasMatches = true
+			if mode == "canceled" {
+				state.readErr = context.Canceled
+			}
+			wire := &pingClient{}
+			p := newObjectPinger()
+			p.client = wire
+			server.conn.(*objectCleanupConnection).pinger = p
+			_, err := server.BrowseItemIDs(t.Context())
+			if !errors.Is(err, state.readErr) || !state.released || !state.closed["enumerator"] {
+				t.Fatalf("err=%v state=%+v", err, state)
+			}
+			if mode == "no ping" {
+				if len(wire.calls) != 0 {
+					t.Fatal(wire.calls)
+				}
+				return
+			}
+			if len(wire.calls) != 2 || len(wire.calls[0].AddToSet) != 1 ||
+				wire.calls[0].AddToSet[0] != 2 ||
+				len(wire.calls[1].DeleteFromSet) != 1 ||
+				wire.calls[1].DeleteFromSet[0] != 2 {
+				t.Fatal(wire.calls)
+			}
+		})
+	}
+}
+
+func TestBrowseTimeoutRequestingEnumerator(t *testing.T) {
+	server, state := newObjectCleanupServer(t, "request enumerator")
+	_, err := server.BrowseItemIDs(t.Context())
+	if !errors.Is(err, context.DeadlineExceeded) ||
+		!strings.Contains(err.Error(), "request browse enumerator") ||
+		!state.released {
+		t.Fatalf("err=%v released=%v", err, state.released)
+	}
+}
+
+// Only the enumerator needs pinging on this server.
+func newPingableEnumerator(t *testing.T) (*Server, *objectCleanupState, *lifecyclePingConn) {
+	t.Helper()
+	server, state := newObjectCleanupServer(t, "")
+	state.browsePointer = groupSetupReference(t, 0)
+	copy(state.browsePointer.Data[8:], enumStringIID.EncodeBinary())
+	state.hasMatches = true
+	conn := server.conn.(*objectCleanupConnection)
+	conn.serverFlags = sorfNoPing
+	return server, state, startTestKeepalive(t, conn.dcomConn)
+}
+
+func TestRepeatedBrowseStartsFreshPingSets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server, _, wire := newPingableEnumerator(t)
+		for range 2 {
+			if _, err := server.BrowseItemIDs(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Minute)
+			synctest.Wait()
+		}
+		if wire.pings != 0 || len(wire.changes) != 4 {
+			t.Fatalf("pings=%d changes=%v", wire.pings, wire.changes)
+		}
+		for i := 0; i < len(wire.changes); i += 2 {
+			add, del := wire.changes[i], wire.changes[i+1]
+			if add.SetID != 0 || add.SequenceNum != 1 || del.SetID != 123 || del.SequenceNum != 2 {
+				t.Fatalf("unexpected ping set lifetime: add=%+v del=%+v", add, del)
+			}
+		}
+	})
+}
+
+func TestBrowseCleanupSurvivesPingGateTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server, state, wire := newPingableEnumerator(t)
+		conn := server.conn.(*objectCleanupConnection)
+		p := conn.pinger
+		bind := conn.bind
+		unblock := make(chan struct{})
+		conn.bind = func(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
+			if iid.Equals(enumStringIID) {
+				// Simulate another operation holding the gate past the cleanup deadline.
+				if err := p.acquire(ctx); err != nil {
+					return nil, err
+				}
+				go func() {
+					<-unblock
+					p.release()
+				}()
+			}
+			return bind(ctx, iid)
+		}
+		_, err := server.BrowseItemIDs(t.Context())
+		changesBeforeRelease := len(wire.changes)
+		close(unblock)
+		if !errors.Is(err, context.DeadlineExceeded) || !state.released ||
+			changesBeforeRelease != 1 {
+			t.Fatalf("browse=%v released=%t changes=%d", err, state.released, changesBeforeRelease)
+		}
+		conn.groupOps.Wait()
+		if len(wire.changes) != 2 || len(wire.changes[1].DeleteFromSet) != 1 ||
+			wire.changes[1].DeleteFromSet[0] != 2 || p.set != 0 || conn.keepaliveError() != nil {
+			t.Fatalf(
+				"pending release: changes=%v set=%d health=%v",
+				wire.changes,
+				p.set,
+				conn.keepaliveError(),
+			)
+		}
+	})
+}
+
+func TestCanceledBrowseWithUnconfirmedPingRequiresReconnect(t *testing.T) {
+	server, state, wire := newPingableEnumerator(t)
+	call, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	wire.afterAdd = cancel
+	wire.changeErr = context.Canceled
+	_, err := server.BrowseItemIDs(call)
+	if !errors.Is(err, context.Canceled) || !state.released {
+		t.Fatalf("browse=%v released=%t", err, state.released)
+	}
+	if _, err := server.GetServerStatus(t.Context()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("unconfirmed registration did not invalidate the session: %v", err)
 	}
 }

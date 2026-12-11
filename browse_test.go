@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/oiweiwei/go-msrpc/ndr"
@@ -159,5 +160,20 @@ func TestBrowseServerDisconnectCancels(t *testing.T) {
 	}
 	if _, err := s.BrowseItemIDs(context.Background()); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestBrowseTimeoutFetchingBatch(t *testing.T) {
+	calls := 0
+	ids, err := collectItemIDs(t.Context(), func(context.Context) (*enumNextResponse, error) {
+		calls++
+		if calls == 1 {
+			return &enumNextResponse{values: []string{"A", "A", "B"}, fetched: 3}, nil
+		}
+		return nil, context.DeadlineExceeded
+	})
+	if ids != nil || !errors.Is(err, context.DeadlineExceeded) ||
+		!strings.Contains(err.Error(), "fetch browse batch 2 (2 unique ItemIDs received)") {
+		t.Fatalf("ids=%v err=%v", ids, err)
 	}
 }

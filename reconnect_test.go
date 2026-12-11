@@ -1,0 +1,636 @@
+package opcda
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"slices"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/oiweiwei/go-msrpc/dcerpc"
+)
+
+// Use the real registration, read and write paths with new handles for each
+// physical session. Only group creation, teardown and the wire are simulated.
+type recoveryTestConn struct {
+	*dcomConn
+	wire        *recoveryRPC
+	failed      chan struct{}
+	names       []string
+	active      bool
+	closed      bool
+	groupErr    error
+	rejectGroup string
+	beforeAdd   func(context.Context)
+	closeErr    error
+	statusErr   error
+}
+
+type recoveryRPC struct {
+	batchConn
+	reject string
+	writes int
+	failAt int32
+}
+
+func (w *recoveryRPC) Invoke(
+	ctx context.Context,
+	op dcerpc.Operation,
+	opts ...dcerpc.CallOption,
+) error {
+	call := op.(*opcOp)
+	if _, ok := call.resp.(*batchWriteResponse); ok {
+		w.writes++
+	}
+	if w.calls.Load()+1 == w.failAt {
+		return io.EOF
+	}
+	if err := w.batchConn.Invoke(ctx, op, opts...); err != nil {
+		return err
+	}
+	switch r := call.resp.(type) {
+	case *batchAddResponse:
+		for i, id := range call.req.(*batchAddRequest).ids {
+			if id == w.reject {
+				r.errors[i] = -1073479673
+				r.hresult = 1
+			}
+		}
+	case *batchRemoveResponse:
+		r.errors = make([]int32, len(call.req.(*batchRemoveRequest).handles))
+	}
+	return nil
+}
+
+func newRecoveryTestConn(firstID int) *recoveryTestConn {
+	return &recoveryTestConn{
+		dcomConn: &dcomConn{nextGroupID: firstID},
+		wire:     &recoveryRPC{},
+		failed:   make(chan struct{}),
+	}
+}
+func (c *recoveryTestConn) sessionFailure() <-chan struct{} { return c.failed }
+func (c *recoveryTestConn) getServerStatus(context.Context) (*ServerStatus, error) {
+	return &ServerStatus{}, c.statusErr
+}
+
+func (c *recoveryTestConn) closeContext(
+	context.Context,
+) error {
+	c.closed = true
+	return c.closeErr
+}
+
+func (c *recoveryTestConn) addGroup(
+	_ context.Context,
+	name string,
+	rate int64,
+	deadband float32,
+) (*Group, error) {
+	c.names = append(c.names, name)
+	if c.groupErr != nil && (c.rejectGroup == "" || c.rejectGroup == name) {
+		return nil, c.groupErr
+	}
+	g := newPersistentGroup()
+	g.rate = uint32(rate) + uint32(c.nextGroupID)
+	g.nextClientHandle = uint32(c.nextGroupID)
+	g.syncConn, g.itemConn = c.wire, c.wire
+	return c.registerGroup(g)
+}
+
+func (c *recoveryTestConn) addItems(ctx context.Context, id int, ids []string) ([]*Item, error) {
+	if c.beforeAdd != nil {
+		c.beforeAdd(ctx)
+	}
+	return c.dcomConn.addItems(ctx, id, ids)
+}
+
+func (c *recoveryTestConn) setGroupActive(_ context.Context, id int, active bool) error {
+	if _, err := c.getGroup(id); err != nil {
+		return err
+	}
+	c.active = active
+	return nil
+}
+
+func (c *recoveryTestConn) removeGroup(_ context.Context, id int) (bool, error) {
+	c.groupsMu.Lock()
+	defer c.groupsMu.Unlock()
+	delete(c.groups, id)
+	return true, nil
+}
+
+func connectTestSessions(t *testing.T, auto bool, sessions ...*recoveryTestConn) *Server {
+	t.Helper()
+	index := 0
+	s, err := connect(
+		t.Context(),
+		ServerConfig{AutoReconnect: auto},
+		func(ctx context.Context, _ ServerConfig) (connection, error) {
+			if index == len(sessions) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			c := sessions[index]
+			index++
+			return c, nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	return s
+}
+
+func TestReconnectRestoresGroupAndReportsIndividualFailures(t *testing.T) {
+	first, second := newRecoveryTestConn(10), newRecoveryTestConn(100)
+	second.wire.reject = "B"
+	second.active = true
+	s := connectTestSessions(t, true, first, second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	g, err := s.AddGroup(ctx, "line", 250*time.Millisecond, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := g.AddItems(ctx, []string{"A", "B", "remove", "A", "missing"})
+	if err != nil || len(items) != 5 || items[4].Error == nil {
+		t.Fatal(items, err)
+	}
+	previous := items[0].ServerHandle
+	if out, err := g.RemoveItems(ctx, []string{"remove"}); err != nil || out["remove"] != nil {
+		t.Fatal(out, err)
+	}
+	if err := g.SetActive(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	discard, err := s.AddGroup(ctx, "removed", time.Second, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := discard.Remove(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	first.wire.fail = io.EOF
+	written, err := g.Write(ctx, map[string]any{"A": float32(1)})
+	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(written["A"], io.EOF) {
+		t.Fatal(written, err)
+	}
+	got, err := g.Read(ctx, SourceDevice)
+	if err != nil || len(got) != 2 || got[0].ItemID != "A" || got[0].Error != nil ||
+		got[1].ItemID != "B" {
+		t.Fatal(got, err)
+	}
+	hr, ok := errors.AsType[*HRESULTError](got[1].Error)
+	if !ok || hr.Code != 0xc0040007 || hr.ItemID != "B" {
+		t.Fatal(got[1])
+	}
+	if !first.closed || first.wire.writes != 1 || second.wire.writes != 0 ||
+		!slices.Equal(second.names, []string{"line"}) ||
+		second.active ||
+		g.RevisedUpdateRate() != 350*time.Millisecond {
+		t.Fatal("wrong session, group state or write replay")
+	}
+	if _, err := discard.Read(ctx, SourceCache); !errors.Is(err, ErrGroupClosed) {
+		t.Fatal(err)
+	}
+	subset, err := g.ReadItems(ctx, []string{"B", "A", "B"}, SourceCache)
+	if err != nil || len(subset) != 3 || !errors.Is(subset[0].Error, ErrItemNotRegistered) ||
+		subset[1].Error != nil ||
+		!errors.Is(subset[2].Error, ErrItemNotRegistered) {
+		t.Fatal(subset, err)
+	}
+	written, err = g.Write(ctx, map[string]any{"B": true})
+	if err != nil || !errors.Is(written["B"], ErrWriteNotAttempted) {
+		t.Fatal(written, err)
+	}
+	if _, ok := errors.AsType[*HRESULTError](written["B"]); !ok {
+		t.Fatal(written)
+	}
+	second.wire.reject = ""
+	items, err = g.AddItems(ctx, []string{"A", "B"})
+	if err != nil || items[0].ServerHandle == previous || items[1].Error != nil {
+		t.Fatal(items, err)
+	}
+	got, err = g.Read(ctx, SourceDevice)
+	if err != nil || len(got) != 2 || got[1].Error != nil {
+		t.Fatal(got, err)
+	}
+}
+
+func TestReconnectIntervalAfterDialAndRestoreFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := newRecoveryTestConn(1)
+		unreachable := newRecoveryTestConn(10)
+		unreachable.groupErr = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.EHOSTUNREACH}
+		healthy := newRecoveryTestConn(20)
+		start := time.Now()
+		var attempts []time.Duration
+		s, err := connect(t.Context(), ServerConfig{AutoReconnect: true},
+			func(context.Context, ServerConfig) (connection, error) {
+				attempts = append(attempts, time.Since(start))
+				switch len(attempts) {
+				case 1:
+					return first, nil
+				case 2:
+					time.Sleep(2 * time.Second)
+					return nil, io.EOF
+				case 3:
+					time.Sleep(time.Second)
+					return unreachable, nil
+				default:
+					return healthy, nil
+				}
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := s.Close(context.Background()); err != nil {
+				t.Error(err)
+			}
+		})
+		g, err := s.AddGroup(t.Context(), "poll", time.Second, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		close(first.failed)
+		if err := g.SetActive(t.Context(), false); err != nil {
+			t.Fatal(err)
+		}
+		want := []time.Duration{0, 0, 7 * time.Second, 13 * time.Second}
+		if !slices.Equal(attempts, want) || !unreachable.closed {
+			t.Fatalf(
+				"dial times = %v, want %v; failed session closed = %t",
+				attempts,
+				want,
+				unreachable.closed,
+			)
+		}
+	})
+}
+
+func TestCloseDuringReconnectInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := newRecoveryTestConn(1)
+		attempts := 0
+		s, err := connect(t.Context(), ServerConfig{AutoReconnect: true},
+			func(context.Context, ServerConfig) (connection, error) {
+				attempts++
+				if attempts == 1 {
+					return first, nil
+				}
+				return nil, io.EOF
+			})
+		if err != nil {
+			t.Fatal(err)
+		}
+		close(first.failed)
+		synctest.Wait()
+		start := time.Now()
+		if err := s.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed != 0 || attempts != 2 {
+			t.Fatalf("Close took %v, dial attempts = %d", elapsed, attempts)
+		}
+	})
+}
+
+func TestReconnectWaitAndCloseDuringDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := newRecoveryTestConn(1)
+		var attempts atomic.Int32
+		redial := make(chan struct{})
+		s, err := connect(
+			t.Context(),
+			ServerConfig{AutoReconnect: true},
+			func(ctx context.Context, _ ServerConfig) (connection, error) {
+				switch attempts.Add(1) {
+				case 1:
+					return first, nil
+				case 2:
+					return nil, io.EOF
+				default:
+					close(redial)
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+			},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := s.AddGroup(t.Context(), "poll", time.Second, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		close(first.failed)
+		<-redial
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		results, err := g.Write(ctx, map[string]any{"A": true})
+		if !errors.Is(err, context.DeadlineExceeded) ||
+			!errors.Is(results["A"], ErrWriteNotAttempted) {
+			t.Fatal(results, err)
+		}
+		done := make(chan error, 1)
+		go func() { _, err := s.GetServerStatus(t.Context()); done <- err }()
+		synctest.Wait()
+		if err := s.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, context.Canceled) && !errors.Is(err, ErrClosed) {
+			t.Fatal(err)
+		}
+		if attempts.Load() != 3 || !first.closed || first.wire.writes != 0 {
+			t.Fatal("unexpected retry or write")
+		}
+	})
+}
+
+func TestReconnectOnlyOnSessionLoss(t *testing.T) {
+	for _, auto := range []bool{false, true} {
+		first := newRecoveryTestConn(1)
+		s := connectTestSessions(t, auto, first)
+		for _, cause := range []error{context.Canceled, context.DeadlineExceeded, ErrItemNotRegistered, hresultError("GetStatus", "", -1)} {
+			first.statusErr = cause
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			_, err := s.GetServerStatus(ctx)
+			cancel()
+			if !errors.Is(err, cause) {
+				t.Fatal(err)
+			}
+		}
+		if !auto {
+			first.statusErr = io.EOF
+			if _, err := s.GetServerStatus(t.Context()); !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+		}
+		first.statusErr = nil
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		_, err := s.GetServerStatus(ctx)
+		cancel()
+		if err != nil || first.closed {
+			t.Fatal("healthy session replaced", err)
+		}
+	}
+}
+
+func TestReconnectAfterPersistentRPCNetworkTimeout(t *testing.T) {
+	first, next := newRecoveryTestConn(1), newRecoveryTestConn(10)
+	s := connectTestSessions(t, true, first, next)
+	g, err := s.AddGroup(t.Context(), "poll", time.Second, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.AddItems(t.Context(), []string{"A"}); err != nil {
+		t.Fatal(err)
+	}
+	first.wire.fail = fmt.Errorf("read buffer: %w", context.DeadlineExceeded)
+	results, err := g.Write(t.Context(), map[string]any{"A": true})
+	if !errors.Is(err, context.DeadlineExceeded) ||
+		!errors.Is(results["A"], ErrWriteOutcomeUnknown) {
+		t.Fatalf("write = %v, %v", results, err)
+	}
+	values, err := g.Read(t.Context(), SourceDevice)
+	if err != nil || len(values) != 1 || values[0].Error != nil || !first.closed {
+		t.Fatalf("read after recovery = %v, %v", values, err)
+	}
+	if first.wire.writes != 1 || next.wire.writes != 0 {
+		t.Fatalf("writes before/after recovery = %d/%d", first.wire.writes, next.wire.writes)
+	}
+}
+
+func TestReconnectFinishesAdmittedRegistrationsBeforeRestoring(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, second := newRecoveryTestConn(1), newRecoveryTestConn(10)
+		entered, release := make(chan struct{}), make(chan struct{})
+		first.beforeAdd = func(context.Context) { close(entered); <-release }
+		s := connectTestSessions(t, true, first, second)
+		g, err := s.AddGroup(t.Context(), "line", time.Second, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		added := make(chan error, 1)
+		go func() { _, err := g.AddItems(t.Context(), []string{"A"}); added <- err }()
+		<-entered
+		close(first.failed)
+		synctest.Wait()
+		if first.closed {
+			t.Fatal("closed session during an admitted registration")
+		}
+		close(release)
+		if err := <-added; err != nil {
+			t.Fatal(err)
+		}
+		got, err := g.Read(t.Context(), SourceCache)
+		if err != nil || len(got) != 1 || got[0].ItemID != "A" || got[0].Error != nil ||
+			!first.closed {
+			t.Fatal(got, err)
+		}
+	})
+}
+
+func TestReconnectDiscardsInterruptedRestoreAndIsolatesRejectedGroups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, broken, healthy := newRecoveryTestConn(
+			1,
+		), newRecoveryTestConn(
+			10,
+		), newRecoveryTestConn(
+			20,
+		)
+		broken.wire.fail = io.ErrUnexpectedEOF
+		healthy.groupErr = hresultError("AddGroup", "", -1)
+		healthy.rejectGroup = "rejected"
+		s := connectTestSessions(t, true, first, broken, healthy)
+		retained, err := s.AddGroup(t.Context(), "retained", time.Second, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejected, err := s.AddGroup(t.Context(), "rejected", time.Second, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := retained.AddItems(t.Context(), []string{"A"}); err != nil {
+			t.Fatal(err)
+		}
+		close(first.failed)
+		got, err := retained.Read(t.Context(), SourceCache)
+		if err != nil || len(got) != 1 || got[0].Error != nil || !broken.closed {
+			t.Fatal(got, err)
+		}
+		if _, err := rejected.Read(t.Context(), SourceCache); !errors.Is(err, healthy.groupErr) {
+			t.Fatal(err)
+		}
+		if err := rejected.Remove(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rejected.AddItems(
+			t.Context(),
+			[]string{"B"},
+		); !errors.Is(
+			err,
+			ErrGroupClosed,
+		) {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestReconnectReportsCleanupFailures(t *testing.T) {
+	first, second := newRecoveryTestConn(1), newRecoveryTestConn(10)
+	first.closeErr = errors.New("retired session cleanup")
+	second.closeErr = errors.New("current session cleanup")
+	next := first
+	s, err := connect(
+		t.Context(),
+		ServerConfig{AutoReconnect: true},
+		func(context.Context, ServerConfig) (connection, error) {
+			c := next
+			next = second
+			return c, nil
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(first.failed)
+	if _, err := s.GetServerStatus(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(
+		t.Context(),
+	); !errors.Is(err, first.closeErr) ||
+		!errors.Is(err, second.closeErr) {
+		t.Fatal(err)
+	}
+}
+
+func TestRecoveryReleasesRegistrationsOnTeardown(t *testing.T) {
+	for _, operation := range []string{"remove group", "close server"} {
+		t.Run(operation, func(t *testing.T) {
+			ctx := t.Context()
+			s := connectTestSessions(t, true, newRecoveryTestConn(1))
+			g, err := s.AddGroup(ctx, "poll", time.Second, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items, err := g.AddItems(ctx, []string{"A"})
+			if err != nil || len(items) != 1 || items[0].Error != nil {
+				t.Fatal(items, err)
+			}
+			if operation == "remove group" {
+				err = g.Remove(ctx)
+			} else {
+				err = s.Close(ctx)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if g.registration.ids != nil || g.registration.items != nil {
+				t.Fatal("group still holds its recovery registrations")
+			}
+		})
+	}
+}
+
+func TestReconnectDoesNotRetryInitialDial(t *testing.T) {
+	attempts := 0
+	s, err := connect(
+		t.Context(),
+		ServerConfig{AutoReconnect: true},
+		func(context.Context, ServerConfig) (connection, error) {
+			attempts++
+			return nil, io.EOF
+		},
+	)
+	if s != nil || !errors.Is(err, io.EOF) || attempts != 1 {
+		t.Fatal(s, err, attempts)
+	}
+}
+
+func TestReconnectRestoresOnlyConfirmedBatchMutations(t *testing.T) {
+	for _, removing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remove=%t", removing), func(t *testing.T) {
+			first, second := newRecoveryTestConn(1), newRecoveryTestConn(10)
+			s := connectTestSessions(t, true, first, second)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			g, err := s.AddGroup(ctx, "poll", time.Second, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := make([]string, maxBatchItems+1)
+			for i := range ids {
+				ids[i] = fmt.Sprint(i)
+			}
+			want := ids[:maxBatchItems]
+			if removing {
+				if _, err = g.AddItems(ctx, ids); err != nil {
+					t.Fatal(err)
+				}
+				want = ids[maxBatchItems:]
+			}
+			first.wire.failAt = first.wire.calls.Load() + 2
+			if removing {
+				_, err = g.RemoveItems(ctx, ids)
+			} else {
+				_, err = g.AddItems(ctx, ids)
+			}
+			if !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+			got, err := g.Read(ctx, SourceCache)
+			if err != nil || len(got) != len(want) {
+				t.Fatalf("restored %d of %d, err=%v", len(got), len(want), err)
+			}
+			for i, v := range got {
+				if v.ItemID != want[i] || v.Error != nil {
+					t.Fatal(i, v)
+				}
+			}
+		})
+	}
+}
+
+func TestCloseCancelsGroupRestoration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, second := newRecoveryTestConn(1), newRecoveryTestConn(10)
+		entered := make(chan struct{})
+		second.beforeAdd = func(ctx context.Context) { close(entered); <-ctx.Done() }
+		s := connectTestSessions(t, true, first, second)
+		g, err := s.AddGroup(t.Context(), "line", time.Second, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.AddItems(t.Context(), []string{"A"}); err != nil {
+			t.Fatal(err)
+		}
+		close(first.failed)
+		<-entered
+		if err := s.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !first.closed || !second.closed {
+			t.Fatal("session survived Close")
+		}
+		if _, err := g.Read(t.Context(), SourceCache); !errors.Is(err, ErrClosed) {
+			t.Fatal(err)
+		}
+	})
+}

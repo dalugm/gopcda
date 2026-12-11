@@ -16,6 +16,7 @@ type Server struct {
 	closeDone chan struct{}
 	closeErr  error
 	conn      connection
+	recovery  *sessionRecovery
 	ctx       context.Context
 	cancel    context.CancelFunc
 }
@@ -53,7 +54,15 @@ func connect(
 	}
 	ctx = context.WithoutCancel(ctx)
 	lifetime, cancel := context.WithCancel(ctx)
-	return &Server{conn: conn, ctx: lifetime, cancel: cancel}, nil
+	s := &Server{ctx: lifetime, cancel: cancel}
+	if cfg.AutoReconnect {
+		s.recovery = newSessionRecovery(ctx, conn, func(ctx context.Context) (connection, error) {
+			return dial(ctx, cfg)
+		})
+	} else {
+		s.conn = conn
+	}
+	return s, nil
 }
 
 // AddGroup creates an active, persistent DA2 group. updateRate must be a positive
@@ -84,7 +93,13 @@ func (s *Server) AddGroup(
 			updateRate,
 		)
 	}
-	group, err := s.conn.addGroup(ctx, name, updateRate.Milliseconds(), deadband)
+	group, err := serverCall(ctx, s, func(c connection) (*Group, error) {
+		g, err := c.addGroup(ctx, name, updateRate.Milliseconds(), deadband)
+		if err == nil && s.recovery != nil {
+			g.registration = s.recovery.register(g, name, updateRate.Milliseconds(), deadband)
+		}
+		return g, err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("opcda: add group %q: %w", name, err)
 	}
@@ -109,7 +124,9 @@ func (s *Server) GetServerStatus(ctx context.Context) (*ServerStatus, error) {
 	if err := s.operationError(ctx); err != nil {
 		return nil, err
 	}
-	return s.conn.getServerStatus(ctx)
+	return serverCall(ctx, s, func(c connection) (*ServerStatus, error) {
+		return c.getServerStatus(ctx)
+	})
 }
 
 func (s *Server) operationError(ctx context.Context) error {
@@ -146,7 +163,9 @@ func (s *Server) Close(ctx context.Context) error {
 	s.mu.Unlock()
 	s.cancel()
 	var err error
-	if s.conn != nil {
+	if s.recovery != nil {
+		err = s.recovery.close(ctx)
+	} else if s.conn != nil {
 		err = s.conn.closeContext(ctx)
 	}
 	s.mu.Lock()

@@ -31,7 +31,9 @@ func (s *Server) ReadItem(ctx context.Context, itemID string) (*ReadResult, erro
 	if err := s.operationError(ctx); err != nil {
 		return nil, err
 	}
-	value, err := s.conn.readItem(ctx, itemID)
+	value, err := serverCall(ctx, s, func(c connection) (*ReadResult, error) {
+		return c.readItem(ctx, itemID)
+	})
 	if err != nil {
 		return value, fmt.Errorf("opcda: read %q: %w", itemID, err)
 	}

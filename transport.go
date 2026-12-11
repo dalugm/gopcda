@@ -11,6 +11,7 @@ type connection interface {
 	closeContext(ctx context.Context) error
 	writeItem(ctx context.Context, id string, value *oaut.Variant) error
 	readItem(ctx context.Context, id string) (*ReadResult, error)
+	queryOrganization(ctx context.Context) (NamespaceOrganization, error)
 	browseItemIDs(ctx context.Context, filter string) ([]string, error)
 	itemProperties(ctx context.Context, id string) ([]ItemProperty, error)
 	addGroup(ctx context.Context, name string, updateRateMs int64, deadband float32) (*Group, error)
@@ -24,6 +25,7 @@ type connection interface {
 		groupID int,
 		active bool,
 	) error
-	removeGroup(ctx context.Context, groupID int) error
+	// removed means the local handle was retired, even if remote cleanup failed.
+	removeGroup(ctx context.Context, groupID int) (removed bool, err error)
 	getServerStatus(ctx context.Context) (*ServerStatus, error)
 }

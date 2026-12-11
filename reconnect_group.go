@@ -1,0 +1,150 @@
+package opcda
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+)
+
+// ids preserves registration order, including items rejected on a replacement
+// server. items maps each desired ItemID to its latest registration error.
+type groupRegistration struct {
+	gate            chan struct{}
+	name            string
+	rate            int64
+	deadband        float32
+	active, removed bool
+	id              int
+	revised         atomic.Uint32
+	restoredRate    uint32 // published only when the replacement session is ready
+	ids             []string
+	items           map[string]error
+	restoreErr      error
+}
+
+// A caller may keep a Group or Item after teardown. Drop the state needed
+// only while its registrations can still be restored.
+func (g *groupRegistration) discardRestoreState() {
+	g.ids = nil
+	g.items = nil
+	g.restoreErr = nil
+}
+
+func (g *groupRegistration) restore(ctx context.Context, c connection) error {
+	group, err := c.addGroup(ctx, g.name, g.rate, g.deadband)
+	g.restoreErr = err
+	g.id = -1
+	if err == nil {
+		g.id = group.id
+		g.restoredRate = group.updateRateMs
+		if !g.active {
+			err = c.setGroupActive(ctx, g.id, false)
+			g.restoreErr = err
+		}
+	}
+	if err != nil {
+		if restoreTransportFailure(err) {
+			return err
+		}
+		return nil
+	}
+	if len(g.ids) == 0 {
+		return nil
+	}
+	items, err := c.addItems(ctx, g.id, g.ids)
+	if err != nil && restoreTransportFailure(err) {
+		return err
+	}
+	for _, id := range g.ids {
+		g.items[id] = err
+	}
+	for _, item := range items {
+		if item != nil {
+			g.items[item.ItemID] = item.Error
+			if item.Error != nil && err != nil {
+				g.items[item.ItemID] = errors.Join(item.Error, err)
+			}
+		}
+	}
+	return nil
+}
+
+// A transport failure during restoration discards the candidate. A server
+// rejecting one group's interfaces or registrations can still serve others.
+func restoreTransportFailure(err error) bool {
+	return sessionDisconnected(err) || rpcNetworkFailure(err)
+}
+
+// Acquiring the group gate before admission preserves mutation order. Recovery
+// only touches registration state after every admitted call has returned.
+func groupCall[T any](
+	ctx context.Context,
+	g *Group,
+	removing bool,
+	call func(connection, int) (T, error),
+) (T, error) {
+	reg := g.registration
+	if reg == nil {
+		return call(g.server.conn, g.id)
+	}
+	select {
+	case reg.gate <- struct{}{}:
+	case <-ctx.Done():
+		var zero T
+		return zero, ctx.Err()
+	}
+	defer func() { <-reg.gate }()
+	if reg.removed {
+		var zero T
+		return zero, ErrGroupClosed
+	}
+	return serverCall(ctx, g.server, func(c connection) (T, error) {
+		if reg.restoreErr != nil && !removing {
+			var zero T
+			return zero, reg.restoreErr
+		}
+		return call(c, reg.id)
+	})
+}
+
+func (g *groupRegistration) remember(items []*Item) {
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		_, exists := g.items[item.ItemID]
+		if !exists {
+			if item.Error != nil {
+				continue
+			}
+			g.ids = append(g.ids, item.ItemID)
+		}
+		g.items[item.ItemID] = item.Error
+	}
+}
+
+func (g *groupRegistration) forgetItems(results map[string]error) {
+	for id, err := range results {
+		if err == nil {
+			delete(g.items, id)
+		}
+	}
+	g.ids = slices.DeleteFunc(g.ids, func(id string) bool { _, ok := g.items[id]; return !ok })
+}
+
+func (g *groupRegistration) read(
+	ctx context.Context,
+	c connection,
+	ids []string,
+	cache bool,
+) ([]ReadResult, error) {
+	results, err := c.read(ctx, g.id, ids, cache)
+	for i := range results {
+		v := &results[i]
+		if cause := g.items[v.ItemID]; cause != nil && errors.Is(v.Error, ErrItemNotRegistered) {
+			v.Error = errors.Join(v.Error, cause)
+		}
+	}
+	return results, err
+}

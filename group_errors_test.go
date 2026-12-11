@@ -46,9 +46,9 @@ func (c *groupErrorConn) removeItems(context.Context, int, []string) (map[string
 	return c.outcomes, c.err
 }
 
-func (c *groupErrorConn) removeGroup(context.Context, int) error {
+func (c *groupErrorConn) removeGroup(context.Context, int) (bool, error) {
 	c.calls++
-	return c.err
+	return false, c.err
 }
 
 func (c *groupErrorConn) setGroupActive(context.Context, int, bool) error {

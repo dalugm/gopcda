@@ -31,7 +31,13 @@ func (s *Server) WriteItem(ctx context.Context, id string, value any) error {
 	if err := s.operationError(ctx); err != nil {
 		return errors.Join(ErrWriteNotAttempted, err)
 	}
-	if err := s.conn.writeItem(ctx, id, v); err != nil {
+	dispatched, err := serverCall(ctx, s, func(c connection) (bool, error) {
+		return true, c.writeItem(ctx, id, v)
+	})
+	if !dispatched {
+		return errors.Join(ErrWriteNotAttempted, err)
+	}
+	if err != nil {
 		return fmt.Errorf("opcda: write %q: %w", id, err)
 	}
 	return nil

@@ -12,10 +12,10 @@ type cancelRemovalConnection struct {
 	entered chan struct{}
 }
 
-func (c *cancelRemovalConnection) removeGroup(ctx context.Context, _ int) error {
+func (c *cancelRemovalConnection) removeGroup(ctx context.Context, _ int) (bool, error) {
 	close(c.entered)
 	<-ctx.Done()
-	return ctx.Err()
+	return false, ctx.Err()
 }
 
 func (*cancelRemovalConnection) closeContext(context.Context) error { return nil }

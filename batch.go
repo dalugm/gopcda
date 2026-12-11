@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 
-	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
@@ -55,14 +54,14 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 			clients[i] = g.nextClientHandle
 		}
 		r := &batchAddResponse{count: len(chunk)}
-		if err := g.itemConn.Invoke(
+		if err := invokePersistent(
 			ctx,
+			g.itemConn, g.itemIPID,
 			&opcOp{
 				rpcMethod: &itemmgt.AddItemsRequest{},
 				req:       &batchAddRequest{ids: chunk, clients: clients},
 				resp:      r,
 			},
-			dcom.WithIPID(g.itemIPID),
 		); err != nil {
 			return out, err
 		}
@@ -178,14 +177,14 @@ func (c *dcomConn) readLocked(
 	for start := 0; start < len(known); start += maxBatchItems {
 		end := min(start+maxBatchItems, len(known))
 		r := &batchReadResponse{count: end - start}
-		if err := g.syncConn.Invoke(
+		if err := invokePersistent(
 			ctx,
+			g.syncConn, g.syncIPID,
 			&opcOp{
 				rpcMethod: &syncio.ReadRequest{},
 				req:       &batchReadRequest{handles: handles[start:end], cache: cache},
 				resp:      r,
 			},
-			dcom.WithIPID(g.syncIPID),
 		); err != nil {
 			return partialResults(), err
 		}
@@ -253,8 +252,9 @@ func (c *dcomConn) write(
 		}
 		end := min(start+maxBatchItems, len(known))
 		r := &batchWriteResponse{count: end - start}
-		err := g.syncConn.Invoke(
+		err := invokePersistent(
 			ctx,
+			g.syncConn, g.syncIPID,
 			&opcOp{
 				rpcMethod: &syncio.WriteRequest{},
 				req: &batchWriteRequest{
@@ -263,7 +263,6 @@ func (c *dcomConn) write(
 				},
 				resp: r,
 			},
-			dcom.WithIPID(g.syncIPID),
 		)
 		if err != nil {
 			for _, id := range known[start:end] {

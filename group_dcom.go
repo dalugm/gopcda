@@ -313,7 +313,7 @@ func (c *dcomConn) disposeGroup(ctx context.Context, g *persistentGroup, created
 		errs = append(errs, err)
 	}
 	if g.pinged {
-		errs = append(errs, c.releaseObject(ctx, g.oid))
+		errs = append(errs, c.releaseRetiredObject(ctx, g.oid))
 	}
 	for _, conn := range []dcerpc.Conn{g.remConn} {
 		if conn != nil {
@@ -323,32 +323,28 @@ func (c *dcomConn) disposeGroup(ctx context.Context, g *persistentGroup, created
 	return errors.Join(errs...)
 }
 
-func (c *dcomConn) removeGroup(ctx context.Context, id int) error {
+func (c *dcomConn) removeGroup(ctx context.Context, id int) (bool, error) {
 	c.groupsMu.Lock()
 	if c.closed {
 		c.groupsMu.Unlock()
-		return ErrClosed
+		return false, ErrClosed
 	}
 	c.groupOps.Add(1)
 	c.groupsMu.Unlock()
 	defer c.groupOps.Done()
-	return c.removeGroupInternal(ctx, id)
-}
-
-func (c *dcomConn) removeGroupInternal(ctx context.Context, id int) error {
 	g, err := c.getGroup(id)
 	if err != nil {
-		return err
+		return true, err
 	}
 	if err := g.acquire(ctx); err != nil {
-		return err
+		return errors.Is(err, ErrGroupClosed), err
 	}
 	defer g.release()
 	g.closed = true
 	c.groupsMu.Lock()
 	delete(c.groups, id)
 	c.groupsMu.Unlock()
-	return c.disposeGroup(ctx, g, true)
+	return true, c.disposeGroup(ctx, g, true)
 }
 
 func (c *dcomConn) setGroupActive(
@@ -368,14 +364,14 @@ func (c *dcomConn) setGroupActive(
 	if err := c.keepaliveError(); err != nil {
 		return err
 	}
-	if err := g.stateConn.Invoke(
+	if err := invokePersistent(
 		ctx,
+		g.stateConn, g.stateIPID,
 		&opcOp{
 			rpcMethod: &statemgt.SetStateRequest{},
 			req:       &groupStateRequest{active: active},
 			resp:      r,
 		},
-		dcom.WithIPID(g.stateIPID),
 	); err != nil {
 		return err
 	}

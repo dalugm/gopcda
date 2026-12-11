@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
@@ -60,7 +61,30 @@ func (c *dcomConn) invokeServer(
 	resp ndr.Unmarshaler,
 ) error {
 	op := &opcOp{rpcMethod: method, req: req, resp: resp}
-	return c.serverConn.Invoke(ctx, op, dcom.WithIPID(c.serverIPID))
+	return invokePersistent(ctx, c.serverConn, c.serverIPID, op)
+}
+
+var errPersistentTransport = errors.New("persistent RPC transport failed")
+
+// go-msrpc can retain the first I/O error on a bound transport. A later call
+// may receive the same timeout even with a fresh context.
+func invokePersistent(ctx context.Context, conn dcerpc.Conn, ipid *dcom.IPID, op *opcOp) error {
+	err := conn.Invoke(ctx, op, dcom.WithIPID(ipid))
+	if err != nil && ctx.Err() == nil && rpcNetworkFailure(err) {
+		return fmt.Errorf("%w: %w", errPersistentTransport, err)
+	}
+	return err
+}
+
+func rpcNetworkFailure(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if _, ok := errors.AsType[*net.OpError](err); ok {
+		return true
+	}
+	netErr, ok := errors.AsType[net.Error](err)
+	return ok && netErr.Timeout()
 }
 
 // closeRPC uses a fresh, bounded context so call cancellation does not skip cleanup.

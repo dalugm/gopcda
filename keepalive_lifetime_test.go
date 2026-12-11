@@ -16,12 +16,22 @@ import (
 // lifecyclePingConn exercises the generated client and records the actual RPCs.
 type lifecyclePingConn struct {
 	dcerpc.Conn
-	lifetime  context.Context
-	changes   []*exporter.ComplexPingRequest
-	pings     int
-	closed    bool
-	afterAdd  func()
-	changeErr error
+	lifetime          context.Context
+	changes           []*exporter.ComplexPingRequest
+	simpleStatus      uint32
+	complexStatus     uint32
+	pings             int
+	closed            bool
+	afterAdd          func()
+	beforeSimpleReply func(context.Context)
+	changeErr         error
+}
+
+func (*lifecyclePingConn) Error(
+	_ context.Context,
+	_ any,
+) error {
+	return errors.New("remote status")
 }
 
 func (c *lifecyclePingConn) Bind(context.Context, ...dcerpc.Option) (dcerpc.Conn, error) {
@@ -40,7 +50,10 @@ func (c *lifecyclePingConn) Invoke(
 	switch op.OpNum() {
 	case 1:
 		c.pings++
-		return operationResponse(op, &exporter.SimplePingResponse{})
+		if c.beforeSimpleReply != nil {
+			c.beforeSimpleReply(ctx)
+		}
+		return operationResponse(op, &exporter.SimplePingResponse{Return: c.simpleStatus})
 	case 2:
 		data, err := ndr.Marshal(ndr.MarshalNDRFunc(op.MarshalNDRRequest))
 		if err != nil {
@@ -51,16 +64,51 @@ func (c *lifecyclePingConn) Invoke(
 			return err
 		}
 		c.changes = append(c.changes, r)
-		if c.changeErr != nil {
-			return c.changeErr
-		}
 		if len(r.AddToSet) > 0 && c.afterAdd != nil {
 			c.afterAdd()
 		}
-		return operationResponse(op, &exporter.ComplexPingResponse{SetID: 123})
+		if c.changeErr != nil {
+			return c.changeErr
+		}
+		return operationResponse(
+			op,
+			&exporter.ComplexPingResponse{SetID: 123, Return: c.complexStatus},
+		)
 	default:
 		return errors.New("unexpected exporter operation")
 	}
+}
+
+func TestCloseDuringLostPingSetReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &dcomConn{rpcCtx: t.Context(), serverOID: 7}
+		inFlight := make(chan struct{})
+		wire := &lifecyclePingConn{
+			simpleStatus: orInvalidSet,
+			beforeSimpleReply: func(ctx context.Context) {
+				close(inFlight)
+				<-ctx.Done()
+			},
+		}
+		if err := c.startKeepalive(t.Context(), func(ctx context.Context) (dcerpc.Conn, error) {
+			wire.lifetime = ctx
+			return wire, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		<-inFlight
+		if err := c.closeContext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if len(wire.changes) != 1 || !wire.closed {
+			t.Fatalf(
+				"Close sent a deletion for a lost set: changes=%v closed=%t",
+				wire.changes,
+				wire.closed,
+			)
+		}
+	})
 }
 
 func operationResponse(op dcerpc.Operation, response ndr.Marshaler) error {
@@ -166,6 +214,48 @@ func TestNoPingServerCanRetainGroups(t *testing.T) {
 	}
 }
 
+func TestRemovedGroupReleasesKeepaliveAfterCallerTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server, state := newObjectCleanupServer(t, "")
+		conn := server.conn.(*objectCleanupConnection)
+		conn.serverFlags = sorfNoPing
+		wire := startTestKeepalive(t, conn.dcomConn)
+		group := newPersistentGroup()
+		group.oid, group.pinged = 8, true
+		g, err := conn.registerGroup(group)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.server = server
+		if err := conn.retainObject(t.Context(), group.oid, 0); err != nil {
+			t.Fatal(err)
+		}
+		p := conn.pinger
+		if err := p.acquire(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		err = g.Remove(ctx)
+		p.release()
+		conn.groupOps.Wait()
+		if !errors.Is(err, context.DeadlineExceeded) || !state.removed {
+			t.Fatalf("Remove = %v, remote group removed = %t", err, state.removed)
+		}
+		if _, err := conn.getGroup(g.id); !errors.Is(err, ErrGroupClosed) {
+			t.Fatal(err)
+		}
+		if len(wire.changes) != 2 || p.set != 0 || p.objects[group.oid] != 0 {
+			t.Fatalf(
+				"changes = %d, ping set = %d, objects = %v",
+				len(wire.changes),
+				p.set,
+				p.objects,
+			)
+		}
+	})
+}
+
 func TestKeepaliveFailureRejectsServerOperations(t *testing.T) {
 	c := &dcomConn{}
 	c.pingHealth.Store(&objectPinger{err: io.EOF})
@@ -183,6 +273,53 @@ func TestKeepaliveFailureRejectsServerOperations(t *testing.T) {
 			if err := call(); !errors.Is(err, io.EOF) {
 				t.Fatalf("lost keepalive failure: %v", err)
 			}
+		})
+	}
+}
+
+func TestLostPingSetStopsOnlyObsoleteRPCs(t *testing.T) {
+	for _, method := range []string{"simple", "complex", "other failure"} {
+		t.Run(method, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := &dcomConn{rpcCtx: t.Context(), serverOID: 7}
+				wire := &lifecyclePingConn{simpleStatus: orInvalidSet}
+				if method == "other failure" {
+					wire.simpleStatus = 5
+				}
+				if err := c.startKeepalive(
+					t.Context(),
+					func(ctx context.Context) (dcerpc.Conn, error) { wire.lifetime = ctx; return wire, nil },
+				); err != nil {
+					t.Fatal(err)
+				}
+				switch method {
+				case "complex":
+					wire.complexStatus = orInvalidSet
+					if err := c.retainObject(t.Context(), 8, 0); err == nil {
+						t.Fatal("expected failed registration")
+					}
+				default:
+					time.Sleep(time.Minute)
+					synctest.Wait()
+				}
+				if c.keepaliveError() == nil {
+					t.Fatal("lost health error")
+				}
+				before := len(wire.changes)
+				if err := c.releaseObject(t.Context(), 7); err != nil {
+					t.Fatal(err)
+				}
+				if err := c.closeContext(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				want := before
+				if method == "other failure" {
+					want++
+				}
+				if len(wire.changes) != want || !wire.closed {
+					t.Fatalf("changes=%d want=%d closed=%v", len(wire.changes), want, wire.closed)
+				}
+			})
 		})
 	}
 }

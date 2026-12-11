@@ -258,8 +258,8 @@ func TestFailedRemovalRetainedForClose(t *testing.T) {
 	c.serverConn = wire
 	c.serverIPID = &dcom.IPID{}
 	wire.fail = context.DeadlineExceeded
-	if err := c.removeGroup(context.Background(), 1); err == nil {
-		t.Fatal("expected removal failure")
+	if removed, err := c.removeGroup(context.Background(), 1); !removed || err == nil {
+		t.Fatal("expected retired handle with a remote cleanup failure")
 	}
 	if !c.pendingRemovals[g.handle] {
 		t.Fatal("lost pending server removal")
@@ -305,7 +305,10 @@ func TestCloseWaitsForInFlightRemoval(t *testing.T) {
 		serverIPID: &dcom.IPID{},
 	}
 	removed := make(chan error, 1)
-	go func() { removed <- c.removeGroup(context.Background(), 1) }()
+	go func() {
+		_, err := c.removeGroup(context.Background(), 1)
+		removed <- err
+	}()
 	<-wire.entered
 	closed := make(chan error, 1)
 	go func() { closed <- c.closeContext(context.Background()) }()
