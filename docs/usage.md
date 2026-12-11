@@ -22,10 +22,10 @@ The setting is not a total operation budget: use contexts to bound setup and
 individual calls. Internal cleanup and keepalive deadlines are independent and
 may expire sooner. Increasing the network limit does not extend those deadlines.
 
-The application owns retry policy. Stop retrying when its long-lived task
-context is canceled. A canceled individual call or transport does not by itself
-mean that the task should stop. Reconnect with backoff after transient connection
-failures, and report configuration or authentication failures separately.
+The application owns retries of the initial `Connect`. It can retry transient
+setup failures with backoff until its task context is canceled and report
+configuration or authentication failures separately. After setup succeeds,
+`ServerConfig.AutoReconnect` enables automatic session recovery.
 
 ## Persistent groups
 
@@ -114,10 +114,38 @@ session. Removed groups cannot be reused, even if the server later reuses their
 handles. Persistent objects are kept alive
 through DCOM ping sets. Cleanup failures are returned, not silently retried.
 Server keepalive starts during connection setup, independently of group creation.
-A failure to establish keepalive fails the connection; later keepalive failures
-are returned by operations so the caller can close the session and reconnect.
+A failure to establish keepalive fails the connection. By default a later
+keepalive failure is returned to the caller for explicit reconnection.
 Cancellation before a ping-set update is dispatched leaves the session usable;
 an update whose outcome is uncertain is treated as a keepalive failure.
+
+## Automatic reconnection
+
+Set `cfg.AutoReconnect = true` before calling `opcda.Connect(ctx, cfg)` to
+enable recovery after the first successful connection. Initial setup still
+returns its error directly. A terminal keepalive failure or a recognized
+disconnect triggers recovery. After in-flight calls finish and the old session
+closes, the worker immediately attempts to reconnect. If dialing or restoring
+the connection fails, it cleans up the attempt and waits five seconds before
+trying again. Closing the server interrupts this wait.
+A network timeout on a persistent RPC connection can trigger recovery even
+when the keepalive channel is healthy. Caller cancellation, an individual item
+error and Bad quality alone do not trigger recovery.
+
+Keep using the original `*Server` and `*Group`. The worker recreates groups
+with their requested update rate, deadband and last confirmed active state.
+It registers their confirmed ItemIDs in order and uses the new server handles.
+`Group.Read` includes entries rejected during restoration with their individual
+errors. Successful entries remain readable. Use `AddItems` to retry rejected
+items or obtain current handles and metadata. Previously returned `Item`
+values describe the session in which they were obtained. A server rejection
+affecting a whole group is returned by that group's operations.
+
+An operation interrupted by disconnect returns its original results and error.
+Later calls wait for recovery within their own contexts. Waiting writes that
+expire report `ErrWriteNotAttempted`. An in-flight write with an unknown
+outcome retains `ErrWriteOutcomeUnknown` and is never replayed. `Close(ctx)`
+stops reconnect attempts and tears down the session.
 
 ## Writing values
 
@@ -330,6 +358,7 @@ export OPCDA_CLSID=YOUR_SERVER_CLSID
 go run ./cmd/opcda resolve "Example.Server.1"
 go run ./cmd/opcda status
 go run ./cmd/opcda browse
+go run ./cmd/opcda browse --organization
 go run ./cmd/opcda browse --filter 'Pump.*'
 go run ./cmd/opcda read "Pump.Speed"
 go run ./cmd/opcda read --source cache "Pump.Speed" "Pump.Enabled"
@@ -348,8 +377,11 @@ go run ./cmd/opcda poll items.txt 500ms 180 cache
 `uncertainQualitySamples`, and `reservedQualitySamples`. Item read errors count
 only toward `failedSamples`.
 
-`browse --filter` sends the pattern to the server. Filter syntax depends on the
-server. Quote patterns so the shell passes them through.
+`browse --organization` queries the address space organization without
+enumerating ItemIDs. It prints `flat` or `hierarchical`. A subsequent
+`browse` still requests a flat enumeration. `browse --filter` passes its
+pattern to the server, which determines the matching syntax and the cost of
+the search. Quote patterns so the shell passes them through.
 
 `read` defaults to `--source device`. A single ItemID produces a JSON object.
 Multiple ItemIDs are registered in one group and produce a JSON array in input
@@ -486,8 +518,7 @@ this package do not need to invoke it.
 - DATE values use `time.Time` at millisecond precision, including property
   timestamps. DATE contains no timezone; UTC is a representation convention.
 - COM object values and custom records are not supported.
-- DA3 browsing, hierarchical browsing,
-  cross-exporter enumeration, subscriptions, and automatic reconnection are not implemented.
+- DA3 browsing, hierarchical browsing, cross-exporter enumeration and subscriptions are not implemented.
 
 This project is under development and may still contain undiscovered issues.
 

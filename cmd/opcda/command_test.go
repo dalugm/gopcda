@@ -14,6 +14,7 @@ import (
 )
 
 type fakeServer struct {
+	browses  int
 	written  any
 	writes   int
 	closed   bool
@@ -27,7 +28,12 @@ func (f *fakeServer) GetServerStatus(context.Context) (*opcda.ServerStatus, erro
 	return &opcda.ServerStatus{VendorInfo: "SUPCON"}, f.err
 }
 
+func (f *fakeServer) QueryOrganization(context.Context) (opcda.NamespaceOrganization, error) {
+	return opcda.NamespaceHierarchical, f.err
+}
+
 func (f *fakeServer) BrowseItemIDsFiltered(_ context.Context, filter string) ([]string, error) {
+	f.browses++
 	f.filter = filter
 	return []string{"A", "B"}, f.err
 }
@@ -46,7 +52,7 @@ func (f *fakeServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, 
 }
 
 func TestCommands(t *testing.T) {
-	for _, args := range [][]string{{"status"}, {"browse"}, {"browse", "--filter", "Pump.*"}, {"read", "13HAD10CT_AVE.VALUE"}} {
+	for _, args := range [][]string{{"status"}, {"browse"}, {"browse", "--organization"}, {"browse", "--filter", "Pump.*"}, {"read", "13HAD10CT_AVE.VALUE"}} {
 		var out, diag bytes.Buffer
 		f := &fakeServer{}
 		err := run(
@@ -72,6 +78,12 @@ func TestCommands(t *testing.T) {
 				t.Fatal(out.String())
 			}
 		case "browse":
+			if len(args) == 2 {
+				if out.String() != "hierarchical\n" || f.browses != 0 {
+					t.Fatalf("output = %q, flat browse calls = %d", out.String(), f.browses)
+				}
+				break
+			}
 			wantFilter := ""
 			if len(args) == 3 {
 				wantFilter = args[2]
@@ -101,6 +113,8 @@ func TestReadAndBrowseRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 		{"read", "--source", "cache"},
 		{"browse", "--filter"},
 		{"browse", "--filter", "Pump.*", "unexpected"},
+		{"browse", "--organization", "--filter", "Pump.*"},
+		{"browse", "--filter=", "--organization"},
 	} {
 		err := run(t.Context(), args, func(string) string { return "configured" }, &bytes.Buffer{},
 			&bytes.Buffer{}, func(context.Context, opcda.ServerConfig) (server, error) {
