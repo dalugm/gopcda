@@ -34,7 +34,6 @@ type Item struct {
 	ServerHandle  int
 	CanonicalType uint16 // Server-declared VARTYPE; use the VT constants to interpret it.
 	AccessRights  uint32 // Server-declared bitmask of AccessRead and AccessWrite; unknown bits are preserved.
-	group         *Group
 }
 
 // AddItems adds items to this group.
@@ -55,12 +54,6 @@ func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error)
 		}
 		return items, err
 	})
-	for _, it := range items {
-		if it == nil || it.Error != nil {
-			continue
-		}
-		it.group = g
-	}
 	if err != nil {
 		return items, fmt.Errorf("opcda: add items to group %q: %w", g.name, err)
 	}

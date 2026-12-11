@@ -89,25 +89,25 @@ func (r *readOneResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error 
 	return nil
 }
 
-func (r *readOneResponse) result(id string) (*ReadResult, error) {
+func (r *readOneResponse) result(id string) (ReadResult, error) {
 	if r.hresult < 0 {
-		return nil, hresultError("Read", "", r.hresult)
+		return ReadResult{}, hresultError("Read", "", r.hresult)
 	}
 	if !r.hasError {
-		return nil, errors.New("Read: missing item HRESULT")
+		return ReadResult{}, errors.New("Read: missing item HRESULT")
 	}
 	if r.itemError < 0 {
-		return nil, hresultError("Read", id, r.itemError)
+		return ReadResult{}, hresultError("Read", id, r.itemError)
 	}
 	if !r.hasState || r.variant == nil {
-		return nil, errors.New("Read: missing item state or VARIANT")
+		return ReadResult{}, errors.New("Read: missing item state or VARIANT")
 	}
 	value, err := scalarValue(r.variant)
 	if err != nil {
-		return nil, err
+		return ReadResult{}, err
 	}
 	ticks := uint64(r.timeLow) | uint64(r.timeHigh)<<32
-	return &ReadResult{
+	return ReadResult{
 		ItemID:            id,
 		Value:             value,
 		Quality:           int16(r.quality),

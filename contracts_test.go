@@ -176,12 +176,11 @@ func TestItemErrorsExposeHRESULT(t *testing.T) {
 		t.Fatal(items[0].Error)
 	}
 	r := &batchReadResponse{count: 1, states: []readOneResponse{{}}, errors: []int32{-1}}
-	values, err := r.results([]string{"A"})
-	if err != nil {
+	if err := r.check(); err != nil {
 		t.Fatal(err)
 	}
-	if !errors.As(values[0].Error, &hr) || hr.ItemID != "A" {
-		t.Fatal(values[0].Error)
+	if value := r.result(0, "A"); !errors.As(value.Error, &hr) || hr.ItemID != "A" {
+		t.Fatal(value.Error)
 	}
 }
 

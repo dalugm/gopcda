@@ -66,6 +66,7 @@ func (c *dcomConn) removeItems(
 			}
 			out[id] = nil
 			delete(g.items, id)
+			g.orderedIDs = nil
 		}
 	}
 	return out, nil

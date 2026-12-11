@@ -65,9 +65,12 @@ func (c *dcomConn) readItemWithBind(
 			); err != nil {
 				return fmt.Errorf("IOPCSyncIO.Read: %w", err)
 			}
-			var err error
-			value, err = response.result(id)
-			return err
+			result, err := response.result(id)
+			if err != nil {
+				return err
+			}
+			value = &result
+			return nil
 		},
 	)
 	return value, err

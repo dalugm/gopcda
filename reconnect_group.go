@@ -23,7 +23,7 @@ type groupRegistration struct {
 	restoreErr      error
 }
 
-// A caller may keep a Group or Item after teardown. Drop the state needed
+// A caller may keep a Group after teardown. Drop the state needed
 // only while its registrations can still be restored.
 func (g *groupRegistration) discardRestoreState() {
 	g.ids = nil

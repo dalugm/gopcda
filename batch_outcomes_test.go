@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -288,30 +289,42 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 }
 
 func TestBatchReadGroupUsesCurrentRegistrationOrder(t *testing.T) {
-	c, g, wire := testPersistent()
-	g.items["gamma"] = registeredItem{handle: 30, client: 2, rights: 3}
-	g.items["alpha"] = registeredItem{handle: 10, client: 3, rights: 3}
-	g.items["beta"] = registeredItem{handle: 20, client: 1, rights: 3}
-	result, err := c.readGroup(t.Context(), 1, true)
-	if err != nil {
+	g, _, wire := removalTestGroup(t)
+	checkOrder := func(want ...string) {
+		t.Helper()
+		result, err := g.Read(t.Context(), SourceCache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, item := range result {
+			got = append(got, item.ItemID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("read order = %v, want %v", got, want)
+		}
+	}
+	if _, err := g.AddItems(t.Context(), []string{"beta", "gamma", "alpha"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(result) != 3 || result[0].ItemID != "beta" || result[1].ItemID != "gamma" ||
-		result[2].ItemID != "alpha" {
-		t.Fatalf("read did not follow registration order: %+v", result)
+	checkOrder("beta", "gamma", "alpha")
+	wire.remove = func(r *batchRemoveResponse) { r.hresult, r.errors[1] = 1, -1 }
+	out, err := g.RemoveItems(t.Context(), []string{"gamma", "beta"})
+	if err != nil || out["gamma"] != nil || out["beta"] == nil {
+		t.Fatalf("partial removal = %v, %v", out, err)
 	}
-	delete(g.items, "gamma")
-	g.items["delta"] = registeredItem{handle: 40, client: 4, rights: 3}
-	result, err = c.readGroup(t.Context(), 1, true)
-	if err != nil {
+	checkOrder("beta", "alpha")
+	if _, err := g.AddItems(
+		t.Context(),
+		[]string{"delta", "missing", "beta", "gamma"},
+	); err != nil {
 		t.Fatal(err)
 	}
-	if len(result) != 3 || result[0].ItemID != "beta" || result[1].ItemID != "alpha" ||
-		result[2].ItemID != "delta" {
-		t.Fatalf("read did not use the current registry: %+v", result)
-	}
-	result, err = c.read(t.Context(), 1, nil, true)
-	if err != nil || len(result) != 0 || wire.calls.Load() != 2 {
+	checkOrder("beta", "alpha", "delta", "gamma")
+	checkOrder("beta", "alpha", "delta", "gamma")
+	calls := wire.calls.Load()
+	result, err := g.ReadItems(t.Context(), nil, SourceCache)
+	if err != nil || len(result) != 0 || wire.calls.Load() != calls {
 		t.Fatalf("empty explicit selection read registered items: %+v, %v", result, err)
 	}
 }

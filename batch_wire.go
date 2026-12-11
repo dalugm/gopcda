@@ -120,27 +120,26 @@ func (r *batchReadResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) erro
 	return nil
 }
 
-func (r *batchReadResponse) results(ids []string) ([]ReadResult, error) {
+func (r *batchReadResponse) check() error {
 	if r.hresult < 0 {
-		return nil, hresultError("Read", "", r.hresult)
+		return hresultError("Read", "", r.hresult)
 	}
-	if len(r.errors) != len(ids) || len(r.states) != len(ids) {
-		return nil, errors.New("Read: missing result arrays")
+	if len(r.errors) != r.count || len(r.states) != r.count {
+		return errors.New("Read: missing result arrays")
 	}
-	out := make([]ReadResult, len(ids))
-	for i, id := range ids {
-		s := &r.states[i]
-		s.hasState = true
-		s.hasError = true
-		s.itemError = r.errors[i]
-		value, err := s.result(id)
-		if err != nil {
-			out[i] = ReadResult{ItemID: id, Error: err}
-		} else {
-			out[i] = *value
-		}
+	return nil
+}
+
+func (r *batchReadResponse) result(i int, id string) ReadResult {
+	state := r.states[i]
+	state.hasState = true
+	state.hasError = true
+	state.itemError = r.errors[i]
+	value, err := state.result(id)
+	if err != nil {
+		return ReadResult{ItemID: id, Error: err}
 	}
-	return out, nil
+	return value
 }
 
 type batchWriteRequest struct {

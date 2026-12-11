@@ -29,6 +29,7 @@ type persistentGroup struct {
 	handle                        int
 	nextClientHandle              uint32
 	items                         map[string]registeredItem
+	orderedIDs                    []string // Cached registration order, invalidated when items change.
 	itemConn, syncConn, stateConn dcerpc.Conn
 	itemIPID, syncIPID, stateIPID *dcom.IPID
 	remoteClient                  rem.RemoteUnknownClient

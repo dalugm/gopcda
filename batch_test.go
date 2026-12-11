@@ -3,8 +3,10 @@ package opcda
 import (
 	"context"
 	"encoding/binary"
+	"strconv"
 	"testing"
 
+	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
 )
@@ -38,13 +40,12 @@ func TestBatchReadDeferredVariants(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	out, err := r.results([]string{"A", "B"})
-	if err != nil {
+	if err := r.check(); err != nil {
 		t.Fatal(err)
 	}
-	if len(out) != 2 || out[0].Value != float32(12.5) || out[0].Error != nil ||
-		out[1].Error == nil {
-		t.Fatalf("%+v", out)
+	first, second := r.result(0, "A"), r.result(1, "B")
+	if first.Value != float32(12.5) || first.Error != nil || second.Error == nil {
+		t.Fatalf("%+v %+v", first, second)
 	}
 	for n := range b {
 		r := batchReadResponse{count: 2}
@@ -82,4 +83,50 @@ func TestGroupWaitCancellation(t *testing.T) {
 		t.Fatal("acquired busy group after cancel")
 	}
 	g.release()
+}
+
+// Reuse a decoded response to isolate group polling from transport and NDR costs.
+type decodedReadConn struct {
+	dcerpc.Conn
+	response batchReadResponse
+}
+
+func (c *decodedReadConn) Invoke(
+	_ context.Context,
+	op dcerpc.Operation,
+	_ ...dcerpc.CallOption,
+) error {
+	*op.(*opcOp).resp.(*batchReadResponse) = c.response
+	return nil
+}
+
+func BenchmarkReadGroup1000(b *testing.B) {
+	const count = 1000
+	c, g, _ := testPersistent()
+	response := batchReadResponse{
+		count:  count,
+		states: make([]readOneResponse, count),
+		errors: make([]int32, count),
+	}
+	v, err := writeVariant(float32(42))
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := range count {
+		handle := uint32(i + 1)
+		g.items["tag"+strconv.Itoa(i)] = registeredItem{handle: handle, client: handle}
+		response.states[i] = readOneResponse{variant: v, quality: 0xc0, client: handle}
+	}
+	g.syncConn = &decodedReadConn{response: response}
+	ctx := b.Context()
+	if _, err := c.readGroup(ctx, 1, true); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		out, err := c.readGroup(ctx, 1, true)
+		if err != nil || len(out) != count || out[0].Value != float32(42) {
+			b.Fatalf("read %d items: %v", len(out), err)
+		}
+	}
 }

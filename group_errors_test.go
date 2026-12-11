@@ -184,8 +184,10 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 				}
 				switch values := result.(type) {
 				case []*Item:
-					if !reflect.DeepEqual(values, conn.items) || values[0].group != g ||
-						values[1].group != nil {
+					if !reflect.DeepEqual(values, []*Item{
+						{ItemID: "A", ServerHandle: 1},
+						{ItemID: "B", Error: itemErr},
+					}) {
 						t.Fatalf("item outcomes changed: %+v", values)
 					}
 				case []ReadResult:

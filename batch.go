@@ -85,6 +85,7 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 				r.items[i].canonical,
 			}
 			g.items[id] = v
+			g.orderedIDs = nil
 			for _, j := range positions[id] {
 				out[j] = publicItem(id, v)
 			}
@@ -130,14 +131,16 @@ func (c *dcomConn) readGroup(
 		return nil, err
 	}
 	defer g.release()
-	ids := make([]string, 0, len(g.items))
-	for id := range g.items {
-		ids = append(ids, id)
+	if g.orderedIDs == nil {
+		g.orderedIDs = make([]string, 0, len(g.items))
+		for id := range g.items {
+			g.orderedIDs = append(g.orderedIDs, id)
+		}
+		slices.SortFunc(g.orderedIDs, func(a, b string) int {
+			return cmp.Compare(g.items[a].client, g.items[b].client)
+		})
 	}
-	slices.SortFunc(ids, func(a, b string) int {
-		return cmp.Compare(g.items[a].client, g.items[b].client)
-	})
-	return c.readLocked(ctx, g, ids, cache)
+	return c.readLocked(ctx, g, g.orderedIDs, cache)
 }
 
 // readLocked requires the caller to hold the group gate through the last RPC.
@@ -152,16 +155,14 @@ func (c *dcomConn) readLocked(
 	}
 	out := make([]ReadResult, len(ids))
 	observed := make([]bool, len(ids))
-	known := []string{}
-	positions := []int{}
-	handles := []uint32{}
+	positions := make([]int, 0, len(ids))
+	handles := make([]uint32, 0, len(ids))
 	for i, id := range ids {
-		out[i] = ReadResult{ItemID: id, Error: ErrItemNotRegistered}
 		if v, ok := g.items[id]; ok {
-			known = append(known, id)
 			positions = append(positions, i)
 			handles = append(handles, v.handle)
 		} else {
+			out[i] = ReadResult{ItemID: id, Error: ErrItemNotRegistered}
 			observed[i] = true
 		}
 	}
@@ -174,8 +175,8 @@ func (c *dcomConn) readLocked(
 		}
 		return partial
 	}
-	for start := 0; start < len(known); start += maxBatchItems {
-		end := min(start+maxBatchItems, len(known))
+	for start := 0; start < len(handles); start += maxBatchItems {
+		end := min(start+maxBatchItems, len(handles))
 		r := &batchReadResponse{count: end - start}
 		if err := invokePersistent(
 			ctx,
@@ -188,13 +189,12 @@ func (c *dcomConn) readLocked(
 		); err != nil {
 			return partialResults(), err
 		}
-		values, err := r.results(known[start:end])
-		if err != nil {
+		if err := r.check(); err != nil {
 			return partialResults(), err
 		}
-		for i, v := range values {
-			out[positions[start+i]] = v
-			observed[positions[start+i]] = true
+		for i, pos := range positions[start:end] {
+			out[pos] = r.result(i, ids[pos])
+			observed[pos] = true
 		}
 	}
 	return out, nil

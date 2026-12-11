@@ -30,6 +30,7 @@
 - Fixed writes of nested BYREF values and arrays at the 32-level VARIANT limit.
 - Serialized calls on the shared `IOPCServer` connection to prevent concurrent
   requests from corrupting responses. Independent group reads can still overlap.
+- Reduced allocations when polling persistent groups.
 
 ## v0.4.0 (2026-12-11)
 
