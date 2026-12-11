@@ -263,10 +263,10 @@ func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
 func TestSingleWriteResultClassification(t *testing.T) {
 	r := &writeOneResponse{hasError: true, itemError: -1}
 	var hr *HRESULTError
-	if err := r.check(); !errors.As(err, &hr) || hr.Code != 0xffffffff {
+	if err := r.check("A"); !errors.As(err, &hr) || hr.Code != 0xffffffff {
 		t.Fatal(err)
 	}
-	if err := (&writeOneResponse{}).check(); !errors.Is(err, ErrWriteOutcomeUnknown) {
+	if err := (&writeOneResponse{}).check("A"); !errors.Is(err, ErrWriteOutcomeUnknown) {
 		t.Fatal(err)
 	}
 }

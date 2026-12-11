@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	rpcerrors "github.com/oiweiwei/go-msrpc/dcerpc/errors"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
@@ -58,6 +59,7 @@ type objectCleanupState struct {
 	readErr           error
 	emptyProperties   bool
 	queryOXID         uint64
+	queryResponse     *rem.RemoteQueryInterfaceResponse
 	organizationReply []byte
 	browseRequest     []byte
 	browsePointer     *dcom.InterfacePointer
@@ -72,6 +74,10 @@ type objectCleanupRPC struct {
 	dcerpc.Conn
 	state *objectCleanupState
 	role  string
+}
+
+func (c *objectCleanupRPC) Error(ctx context.Context, value any) error {
+	return rpcerrors.New(ctx, value)
 }
 
 func (c *objectCleanupRPC) Close(ctx context.Context) error {
@@ -93,6 +99,9 @@ func (c *objectCleanupRPC) Invoke(
 	if c.role == "remote" {
 		switch op.OpNum() {
 		case 3:
+			if c.state.queryResponse != nil {
+				return operationResponse(op, c.state.queryResponse)
+			}
 			return operationResponse(op, &rem.RemoteQueryInterfaceResponse{
 				IIDsCount: 1,
 				QueryInterfaceResults: []*dcom.RemoteQueryInterfaceResult{{

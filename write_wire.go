@@ -39,7 +39,7 @@ func (r *writeOneResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error
 	return nil
 }
 
-func (r *writeOneResponse) check() error {
+func (r *writeOneResponse) check(id string) error {
 	if r.hresult < 0 {
 		return hresultError("Write", "", r.hresult)
 	}
@@ -47,7 +47,7 @@ func (r *writeOneResponse) check() error {
 		return unknownWrite(errors.New("Write: missing item HRESULT"))
 	}
 	if r.itemError < 0 {
-		return hresultError("Write", "", r.itemError)
+		return hresultError("Write", id, r.itemError)
 	}
 	return nil
 }

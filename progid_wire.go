@@ -36,7 +36,11 @@ func (r *progIDResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
 
 func (r *progIDResponse) result(progID string) (string, error) {
 	if r.hresult < 0 {
-		return "", hresultError("OPCEnum CLSIDFromProgID", progID, r.hresult)
+		return "", fmt.Errorf(
+			"resolve ProgID %q: %w",
+			progID,
+			hresultError("OPCEnum CLSIDFromProgID", "", r.hresult),
+		)
 	}
 	clsid := r.clsid.UUID().String()
 	if _, err := parseGUID(clsid); err != nil {

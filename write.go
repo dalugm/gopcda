@@ -62,7 +62,7 @@ func (c *dcomConn) writeItemWithBind(
 		bind,
 		func(conn dcerpc.Conn, ipid *dcom.IPID, item *addOneResponse) error {
 			setupComplete = true
-			if err := writeSingleValue(ctx, conn, ipid, item, v); err != nil {
+			if err := writeSingleValue(ctx, conn, ipid, id, item, v); err != nil {
 				return err
 			}
 			acknowledged = true
@@ -82,6 +82,7 @@ func writeSingleValue(
 	ctx context.Context,
 	conn dcerpc.Conn,
 	ipid *dcom.IPID,
+	id string,
 	item *addOneResponse,
 	v *oaut.Variant,
 ) error {
@@ -101,5 +102,5 @@ func writeSingleValue(
 	); err != nil {
 		return unknownWrite(err)
 	}
-	return response.check()
+	return response.check(id)
 }

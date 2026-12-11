@@ -11,6 +11,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
+	"github.com/oiweiwei/go-msrpc/msrpc/erref/hresult"
 	"github.com/oiweiwei/go-msrpc/ndr"
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
@@ -73,7 +74,10 @@ func TestPropertyExtendedValuesAndPartialFailure(t *testing.T) {
 			t.Fatalf("property %d got=%#v want=%#v error=%v", i, got[i].Value, value, got[i].Error)
 		}
 	}
-	if got[len(values)].Error == nil {
+	if hr, ok := errors.AsType[*HRESULTError](
+		got[len(values)].Error,
+	); !ok ||
+		hr.ItemID != "Pump.Value" {
 		t.Fatal("lost property HRESULT failure")
 	}
 }
@@ -224,18 +228,18 @@ func TestPropertyOperationFailures(t *testing.T) {
 			},
 			values: &props.GetItemPropertiesResponse{
 				That:   &dcom.ORPCThat{},
-				Return: -2147467259,
+				Return: int32(hresult.RpcEDisconnected.Code),
 			},
 		}
 		if stage == "query" {
 			c.available = &props.QueryAvailablePropertiesResponse{
 				That:   &dcom.ORPCThat{},
-				Return: -2147467262,
+				Return: int32(hresult.RpcEDisconnected.Code),
 			}
 		}
 		result, err := readProperties(t.Context(), c, nil, "Pump.Value")
 		var hr *HRESULTError
-		if result != nil || !errors.As(err, &hr) {
+		if result != nil || !errors.As(err, &hr) || hr.ItemID != "" || !sessionDisconnected(err) {
 			t.Fatalf("%s result=%v error=%v", stage, result, err)
 		}
 	}

@@ -121,18 +121,40 @@ func serverCall[T any](
 	}
 	defer g.calls.Done()
 	value, err := call(g.conn)
-	if err != nil && ctx.Err() == nil && sessionDisconnected(err) {
+	if err != nil && shouldReconnect(ctx, err) {
 		r.invalidate(g)
 	}
 	return value, err
 }
 
+func shouldReconnect(ctx context.Context, err error) bool {
+	// Cancellation can close a temporary transport. An explicit disconnect
+	// reported during independent cleanup still invalidates the session.
+	if ctx.Err() != nil {
+		return confirmedSessionLoss(err)
+	}
+	return sessionDisconnected(err)
+}
+
+// RPC_S_SERVER_UNAVAILABLE, OR_INVALID_OXID and OR_INVALID_OID.
+var disconnectRPCStatuses = []uint32{1722, 1910, 1911}
+
 func sessionDisconnected(err error) bool {
 	for _, cause := range []error{
-		errPersistentTransport,
 		io.EOF, io.ErrUnexpectedEOF, io.ErrClosedPipe, net.ErrClosed, syscall.EPIPE,
 		syscall.ECONNRESET, syscall.ECONNABORTED, syscall.ECONNREFUSED,
 		dcerpc.ErrClosed, dcerpc.ErrConnClosed, dcerpc.ErrShutdown,
+	} {
+		if errors.Is(err, cause) {
+			return true
+		}
+	}
+	return confirmedSessionLoss(err)
+}
+
+func confirmedSessionLoss(err error) bool {
+	for _, cause := range []error{
+		errPersistentTransport, errServerObjectGone,
 		rpcerrors.NCAObjectNotFound, rpcerrors.WrongBootTime, hresult.RpcEDisconnected,
 		hresult.RpcEServerDied, hresult.RpcEServerDiedDne, hresult.CoEObjnotconnected,
 	} {
@@ -140,25 +162,35 @@ func sessionDisconnected(err error) bool {
 			return true
 		}
 	}
-	if hr, ok := errors.AsType[*HRESULTError](err); ok && hr.ItemID == "" {
-		switch hr.Code {
-		case hresult.RpcEDisconnected.Code,
-			hresult.RpcEServerDied.Code,
-			hresult.RpcEServerDiedDne.Code,
-			hresult.CoEObjnotconnected.Code,
-			0x800706ba: // HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE)
+	// Respect status mappers registered by the embedding application.
+	for _, code := range disconnectRPCStatuses {
+		if errors.Is(err, rpcerrors.New(context.Background(), code)) {
 			return true
 		}
 	}
-	// DCE faults can be raw status values or typed errors supplied by the
-	// embedding application's registered go-msrpc mappers. Importing the
-	// optional Win32 mapper here would change error types for all clients.
-	raw, _ := errors.AsType[*rpcerrors.Error](err)
-	for _, code := range []uint32{1722, 1910, 1911} { // RPC_S_SERVER_UNAVAILABLE, OR_INVALID_OXID, OR_INVALID_OID
-		if (raw != nil && raw.Value == code) ||
-			errors.Is(err, rpcerrors.New(context.Background(), code)) {
-			return true
+	return hasDisconnectStatus(err)
+}
+
+// A failed operation and its cleanup can each contribute a status to the
+// same error. An item-level HRESULT describes that item only.
+func hasDisconnectStatus(err error) bool {
+	switch e := err.(type) { //nolint:errorlint // Visit each node so the first HRESULT cannot hide a sibling disconnect.
+	case *HRESULTError:
+		if e.ItemID == "" {
+			switch e.Code {
+			case hresult.RpcEDisconnected.Code, hresult.RpcEServerDied.Code,
+				hresult.RpcEServerDiedDne.Code, hresult.CoEObjnotconnected.Code,
+				0x800706ba: // HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE)
+				return true
+			}
 		}
+	case *rpcerrors.Error:
+		code, ok := e.Value.(uint32)
+		return ok && slices.Contains(disconnectRPCStatuses, code)
+	case interface{ Unwrap() []error }:
+		return slices.ContainsFunc(e.Unwrap(), hasDisconnectStatus)
+	case interface{ Unwrap() error }:
+		return hasDisconnectStatus(e.Unwrap())
 	}
 	return false
 }

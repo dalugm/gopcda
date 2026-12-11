@@ -56,7 +56,7 @@ func TestWriteResponse(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.check(); err != nil {
+	if err := r.check("A"); err != nil {
 		t.Fatal(err)
 	}
 	for n := range b {
@@ -70,10 +70,10 @@ func TestWriteResponse(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.check(); err == nil {
+	if err := r.check("A"); err == nil {
 		t.Fatal("accepted per-item failure")
 	}
-	if err := (&writeOneResponse{}).check(); err == nil {
+	if err := (&writeOneResponse{}).check("A"); err == nil {
 		t.Fatal("accepted missing result")
 	}
 }
@@ -151,6 +151,7 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				t.Context(),
 				conn,
 				&dcom.IPID{},
+				"A",
 				&addOneResponse{rights: test.rights, handle: 123},
 				v,
 			)
@@ -161,7 +162,8 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				}
 			case test.itemError < 0:
 				var hr *HRESULTError
-				if !errors.As(err, &hr) || hr.Code != 0xc0040006 || hr.Operation != "Write" {
+				if !errors.As(err, &hr) || hr.Code != 0xc0040006 || hr.Operation != "Write" ||
+					hr.ItemID != "A" {
 					t.Errorf("lost server bad-rights HRESULT: %v", err)
 				}
 			case err != nil:
@@ -207,7 +209,7 @@ func TestSingleWriteCanceledBeforeDispatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	conn := &writeConn{}
-	err := writeSingleValue(ctx, conn, &dcom.IPID{}, &addOneResponse{}, nil)
+	err := writeSingleValue(ctx, conn, &dcom.IPID{}, "A", &addOneResponse{}, nil)
 	if conn.calls != 0 || !errors.Is(err, context.Canceled) ||
 		!errors.Is(err, ErrWriteNotAttempted) ||
 		errors.Is(err, ErrWriteOutcomeUnknown) {

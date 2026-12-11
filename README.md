@@ -183,6 +183,8 @@ Automatic reconnection defaults to off. To enable it, set
 
 `Connect` returns initial setup errors to the caller. After a successful
 connection, a detected disconnect or keepalive failure triggers recovery.
+Recovery also starts if DCOM reports that the activated OPC server object
+no longer exists during an interface query.
 Once in-flight calls finish and the old session closes, the first reconnect
 attempt starts immediately. After each failed attempt, the client cleans up
 and waits five seconds before trying again. `Server.Close(ctx)` interrupts

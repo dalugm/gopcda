@@ -130,7 +130,9 @@ the connection fails, it cleans up the attempt and waits five seconds before
 trying again. Closing the server interrupts this wait.
 A network timeout on a persistent RPC connection can trigger recovery even
 when the keepalive channel is healthy. Caller cancellation, an individual item
-error and Bad quality alone do not trigger recovery.
+error and Bad quality alone do not trigger recovery. If cleanup reports an
+explicit disconnect after a caller cancels, the client recovers the session
+and returns both errors to the caller.
 
 Keep using the original `*Server` and `*Group`. The worker recreates groups
 with their requested update rate, deadband and last confirmed active state.

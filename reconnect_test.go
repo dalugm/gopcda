@@ -14,6 +14,12 @@ import (
 	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	rpcerrors "github.com/oiweiwei/go-msrpc/dcerpc/errors"
+	"github.com/oiweiwei/go-msrpc/midl/uuid"
+	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
+	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
+	"github.com/oiweiwei/go-msrpc/msrpc/erref/hresult"
+	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
 
 // Use the real registration, read and write paths with new handles for each
@@ -126,7 +132,7 @@ func (c *recoveryTestConn) removeGroup(_ context.Context, id int) (bool, error) 
 	return true, nil
 }
 
-func connectTestSessions(t *testing.T, auto bool, sessions ...*recoveryTestConn) *Server {
+func connectTestSessions(t *testing.T, auto bool, sessions ...connection) *Server {
 	t.Helper()
 	index := 0
 	s, err := connect(
@@ -361,6 +367,48 @@ func TestReconnectWaitAndCloseDuringDial(t *testing.T) {
 	})
 }
 
+func TestReconnectOnDisconnectDuringCanceledCallCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		cause     error
+		reconnect bool
+	}{
+		{"cancellation alone", nil, false},
+		{"temporary transport closed", net.ErrClosed, false},
+		{"server disconnected", hresultError("RemRelease", "", int32(hresult.RpcEDisconnected.Code)), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, state := newObjectCleanupServer(t, "release")
+			state.cleanupErr = tc.cause
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			conn := first.conn.(*objectCleanupConnection)
+			bind := conn.bind
+			conn.bind = func(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
+				if iid.Equals(props.ItemPropertiesSyntaxUUID) {
+					cancel()
+					return nil, ctx.Err()
+				}
+				return bind(ctx, iid)
+			}
+			s := connectTestSessions(t, true, conn, newRecoveryTestConn(2))
+			_, err := s.ItemProperties(ctx, "A")
+			if !errors.Is(err, context.Canceled) || !state.released ||
+				(tc.cause != nil && !errors.Is(err, tc.cause)) {
+				t.Fatalf("canceled query lost its cause or skipped cleanup: %v", err)
+			}
+			next, err := s.recovery.admit(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer next.calls.Done()
+			if (next.conn != conn) != tc.reconnect {
+				t.Fatalf("next call used the wrong session, want reconnect=%t", tc.reconnect)
+			}
+		})
+	}
+}
+
 func TestReconnectOnlyOnSessionLoss(t *testing.T) {
 	for _, auto := range []bool{false, true} {
 		first := newRecoveryTestConn(1)
@@ -412,6 +460,69 @@ func TestReconnectAfterPersistentRPCNetworkTimeout(t *testing.T) {
 	}
 	if first.wire.writes != 1 || next.wire.writes != 0 {
 		t.Fatalf("writes before/after recovery = %d/%d", first.wire.writes, next.wire.writes)
+	}
+}
+
+func TestReconnectOnMissingServerObject(t *testing.T) {
+	code := int32(hresult.RpcEInvalidObject.Code)
+	callFailure := &rem.RemoteQueryInterfaceResponse{Return: code}
+	interfaceFailure := &rem.RemoteQueryInterfaceResponse{
+		IIDsCount:             1,
+		QueryInterfaceResults: []*dcom.RemoteQueryInterfaceResult{{HResult: code}},
+	}
+	for _, tt := range []struct {
+		name                       string
+		response                   *rem.RemoteQueryInterfaceResponse
+		auto, write, wantReconnect bool
+	}{
+		{name: "server object", response: callFailure, auto: true, wantReconnect: true},
+		{name: "recovery disabled", response: callFailure},
+		{name: "temporary group object", response: callFailure, auto: true, write: true},
+		{name: "individual interface", response: interfaceFailure, auto: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			first, oldState := newObjectCleanupServer(t, "")
+			next, newState := newObjectCleanupServer(t, "")
+			oldState.queryResponse = tt.response
+			oldState.emptyProperties = true
+			s := connectTestSessions(t, tt.auto, first.conn, next.conn)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+
+			var err error
+			if tt.write {
+				err = s.WriteItem(ctx, "Pump.Value", float32(1))
+				if !errors.Is(err, ErrWriteNotAttempted) {
+					t.Fatalf("write outcome = %v", err)
+				}
+			} else {
+				_, err = s.ItemProperties(ctx, "Pump.Value")
+			}
+			hr, ok := errors.AsType[*HRESULTError](err)
+			if !ok || hr.Code != uint32(code) || hr.Operation != "RemQueryInterface" {
+				t.Fatalf("first call lost the query failure: %v", err)
+			}
+			if tt.response.Return < 0 && !errors.Is(err, hresult.RpcEInvalidObject) {
+				t.Fatalf("first call lost the upstream error: %v", err)
+			}
+			// Keep the expired server failing. In the other cases the old session
+			// can serve the next query and is identifiable by its empty property list.
+			if !tt.wantReconnect {
+				oldState.queryResponse = nil
+			}
+			properties, err := s.ItemProperties(ctx, "Pump.Value")
+			if err != nil || (len(properties) > 0) != tt.wantReconnect {
+				t.Fatalf(
+					"second call returned %d properties, err=%v, want reconnect=%t",
+					len(properties),
+					err,
+					tt.wantReconnect,
+				)
+			}
+			if oldState.writes != 0 || newState.writes != 0 {
+				t.Fatal("a write was sent after its setup failed")
+			}
+		})
 	}
 }
 
@@ -633,4 +744,25 @@ func TestCloseCancelsGroupRestoration(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestJoinedDisconnectStatuses(t *testing.T) {
+	code := int32(hresult.RpcEDisconnected.Code)
+	item := hresultError("Read", "Pump.Value", code)
+	call := hresultError("RemRelease", "", code)
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{item, false},
+		{hresultError("Read", "Pump.Value", int32(hresult.RpcEInvalidObject.Code)), false},
+		{errors.Join(item, hresultError("Write", "", -1)), false},
+		{errors.Join(item, call), true},
+		{errors.Join(call, item), true},
+		{errors.Join(&rpcerrors.Error{Value: uint32(5)}, &rpcerrors.Error{Value: uint32(1910)}), true},
+	} {
+		if got := sessionDisconnected(fmt.Errorf("operation: %w", tc.err)); got != tc.want {
+			t.Errorf("sessionDisconnected(%v) = %t, want %t", tc.err, got, tc.want)
+		}
+	}
 }

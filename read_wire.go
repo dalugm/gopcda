@@ -40,7 +40,7 @@ func (r *addOneResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
 	return nil
 }
 
-func (r *addOneResponse) check() error {
+func (r *addOneResponse) check(id string) error {
 	if r.hresult < 0 {
 		return hresultError("AddItems", "", r.hresult)
 	}
@@ -48,7 +48,7 @@ func (r *addOneResponse) check() error {
 		return errors.New("AddItems: missing item HRESULT")
 	}
 	if r.itemError < 0 {
-		return hresultError("AddItems", "", r.itemError)
+		return hresultError("AddItems", id, r.itemError)
 	}
 	if !r.hasResult {
 		return errors.New("AddItems: missing result")

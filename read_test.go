@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"math"
 	"testing"
 
@@ -144,7 +145,7 @@ func TestAddOneItemResultAndFailure(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.check(); err != nil {
+	if err := r.check("A"); err != nil {
 		t.Fatal(err)
 	}
 	if r.handle != 123 || r.canonical != 4 || r.rights != 1 {
@@ -161,8 +162,11 @@ func TestAddOneItemResultAndFailure(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.check(); err == nil {
-		t.Fatal("accepted invalid item ID")
+	if hr, ok := errors.AsType[*HRESULTError](
+		r.check("A"),
+	); !ok || hr.ItemID != "A" ||
+		hr.Code != 0xc0040007 {
+		t.Fatalf("wrong item error: %v", hr)
 	}
 	put(40, 2)
 	if err := ndr.Unmarshal(b, &r); err == nil {

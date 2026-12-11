@@ -147,7 +147,7 @@ func (c *dcomConn) withSingleItem(
 	); err != nil {
 		return fmt.Errorf("AddItems: %w", err)
 	}
-	if err := added.check(); err != nil {
+	if err := added.check(id); err != nil {
 		return err
 	}
 	syncRefs, err := c.queryInterfaces(ctx, remote, itemRef.IPID, iopcSyncIOIID)

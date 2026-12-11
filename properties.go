@@ -90,7 +90,7 @@ func readProperties(
 		return nil, fmt.Errorf("QueryAvailableProperties: %w", err)
 	}
 	if available.Return < 0 {
-		return nil, hresultError("QueryAvailableProperties", id, available.Return)
+		return nil, hresultError("QueryAvailableProperties", "", available.Return)
 	}
 	result := make([]ItemProperty, len(available.PropertyIDs))
 	if len(result) == 0 {
@@ -114,7 +114,7 @@ func readProperties(
 		return nil, fmt.Errorf("GetItemProperties: %w", err)
 	}
 	if values.Return < 0 {
-		return nil, hresultError("GetItemProperties", id, values.Return)
+		return nil, hresultError("GetItemProperties", "", values.Return)
 	}
 	for i, propertyID := range available.PropertyIDs {
 		p := ItemProperty{

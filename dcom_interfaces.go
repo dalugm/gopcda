@@ -10,7 +10,10 @@ import (
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
+	"github.com/oiweiwei/go-msrpc/msrpc/erref/hresult"
 )
+
+var errServerObjectGone = errors.New("activated OPC server object is no longer available")
 
 // serverInterface describes a short-lived interface on the activated server.
 // The operation may acquire additional references, such as a browse enumerator.
@@ -110,7 +113,14 @@ func (c *dcomConn) queryInterfaces(
 		IIDs:            iids,
 	})
 	if response != nil && response.Return < 0 {
-		return nil, errors.Join(hresultError("RemQueryInterface", "", response.Return), err)
+		err = errors.Join(hresultError("RemQueryInterface", "", response.Return), err)
+		// MS-DCOM 3.1.1.5.6.1.1 reports a missing source IPID at call level.
+		// Losing the activated server object invalidates the session.
+		if uint32(response.Return) == hresult.RpcEInvalidObject.Code &&
+			object.GUID().Equal(c.serverIPID.GUID()) {
+			err = errors.Join(err, errServerObjectGone)
+		}
+		return nil, err
 	}
 	if err != nil {
 		return nil, err

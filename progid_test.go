@@ -81,7 +81,7 @@ func TestProgIDWire(t *testing.T) {
 	}
 	_, err = r.result("Vendor.Server.1")
 	var hr *HRESULTError
-	if !errors.As(err, &hr) || hr.Code != 0x80040154 {
+	if !errors.As(err, &hr) || hr.Code != 0x80040154 || hr.ItemID != "" {
 		t.Fatalf("lost HRESULT: %v", err)
 	}
 	clear(reply)
