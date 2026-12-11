@@ -71,11 +71,11 @@ func newCloseFixture(t *testing.T) closeFixture {
 		g.bindCtx, g.bindCancel = context.WithCancel(lifetime)
 		_, g.remCancel = context.WithCancel(lifetime)
 		wires := []*closeTransport{{}, {}, {}, {}}
-		g.itemConn, g.syncConn, g.stateConn, g.remConn = wires[0], wires[1], wires[2], wires[3]
+		g.itemConn, g.syncConn, g.stateConn = wires[0], wires[1], wires[2]
 		client, err := rem.NewRemoteUnknownClient(
 			t.Context(),
-			g.remConn,
-			dcerpc.WithNoBind(g.remConn),
+			wires[3],
+			dcerpc.WithNoBind(wires[3]),
 		)
 		if err != nil {
 			t.Fatal(err)
@@ -113,7 +113,7 @@ func (f closeFixture) checkClosed(t *testing.T) {
 		if !g.closed || g.bindCtx.Err() == nil {
 			t.Errorf("group %d retained an active lifetime", g.handle)
 		}
-		if calls := g.remConn.(*closeTransport).calls; calls != 1 {
+		if calls := g.remoteClient.Conn().(*closeTransport).calls; calls != 1 {
 			t.Errorf("group %d reference release attempted %d times, want once", g.handle, calls)
 		}
 	}
@@ -145,7 +145,7 @@ func TestCanceledCloseCompletesLocalTeardown(t *testing.T) {
 					}
 				case "remote release":
 					for _, g := range f.groups {
-						g.remConn.(*closeTransport).invoke = func(ctx context.Context) error {
+						g.remoteClient.Conn().(*closeTransport).invoke = func(ctx context.Context) error {
 							<-ctx.Done()
 							return ctx.Err()
 						}

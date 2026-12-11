@@ -159,8 +159,6 @@ func activateWithDial(
 	if err != nil {
 		return nil, fmt.Errorf("dcom: activation reference: %w", err)
 	}
-	ipid := serverRef.IPID
-
 	// Extract the OPC server's DCOM endpoint from OXID bindings.
 	// The DualStringArray contains string bindings (e.g., ncacn_ip_tcp:host[port])
 	// followed by security bindings, all as null-terminated UTF-16 entries.
@@ -184,23 +182,6 @@ func activateWithDial(
 		)
 	}
 
-	opcSrvUUID := &dcerpc.SyntaxID{
-		IfUUID:         interfaceID,
-		IfVersionMajor: 0,
-		IfVersionMinor: 0,
-	}
-	bound, err := serverConn.Bind(ctx,
-		dcerpc.WithAbstractSyntax(opcSrvUUID),
-		dcerpc.WithSeal(),
-		dcerpc.WithTargetName(cfg.Host),
-	)
-	if err != nil {
-		return nil, errors.Join(
-			fmt.Errorf("dcom: bind activated interface: %w", setupContextError(setupCtx, err)),
-			closeRPC(serverConn),
-		)
-	}
-
 	conn := &dcomConn{
 		rpcCtx:        rpcCtx,
 		rpcCancel:     rpcCancel,
@@ -211,15 +192,36 @@ func activateWithDial(
 		serverRefs:    serverRef.PublicReferencesCount,
 		remoteUnknown: resp.RemoteUnknown,
 		cfg:           cfg,
-		serverConn:    bound,
-		serverIPID:    ipid,
+		serverConn:    serverConn,
+		serverIPID:    serverRef.IPID,
 	}
+	opcSrvUUID := &dcerpc.SyntaxID{
+		IfUUID:         interfaceID,
+		IfVersionMajor: 0,
+		IfVersionMinor: 0,
+	}
+	bound, err := serverConn.Bind(ctx,
+		dcerpc.WithAbstractSyntax(opcSrvUUID),
+		dcerpc.WithSeal(),
+		dcerpc.WithTargetName(cfg.Host),
+	)
 	stopInit()
-	epmClosed = true
-	if err := closeRPC(epmConn); err != nil {
+	if err != nil {
+		err = fmt.Errorf("dcom: bind activated interface: %w", setupContextError(setupCtx, err))
+	} else {
+		conn.serverConn = bound
+		epmClosed = true
+		err = closeRPC(epmConn)
+	}
+	if err != nil {
+		// RemoteActivation granted the reference before the interface bind.
 		cleanup, cancel := cleanupContext()
 		defer cancel()
-		return nil, errors.Join(err, conn.closeContext(cleanup))
+		return nil, errors.Join(
+			err,
+			conn.releaseServerReference(cleanup),
+			closeRPC(conn.serverConn),
+		)
 	}
 	initialized = true
 	return conn, nil

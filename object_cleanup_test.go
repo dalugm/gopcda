@@ -52,6 +52,7 @@ type objectCleanupState struct {
 	cleanupErr        error
 	readErr           error
 	emptyProperties   bool
+	queryOXID         uint64
 	organizationReply []byte
 	browseRequest     []byte
 	browsePointer     *dcom.InterfacePointer
@@ -90,7 +91,9 @@ func (c *objectCleanupRPC) Invoke(
 				IIDsCount: 1,
 				QueryInterfaceResults: []*dcom.RemoteQueryInterfaceResult{{
 					Std: &dcom.StdObjectReference{
-						OXID: 1, IPID: &dcom.IPID{Data1: 12}, PublicReferencesCount: 1,
+						OXID:                  c.state.queryOXID,
+						IPID:                  &dcom.IPID{Data1: 12},
+						PublicReferencesCount: 1,
 					},
 				}},
 			})
@@ -177,13 +180,16 @@ func (c *objectCleanupRPC) Invoke(
 func newObjectCleanupServer(t *testing.T, failure string) (*Server, *objectCleanupState) {
 	t.Helper()
 	state := &objectCleanupState{
-		failure: failure, cleanupErr: errors.New("cleanup failed"),
+		queryOXID: 1, failure: failure, cleanupErr: errors.New("cleanup failed"),
 		reference: groupSetupReference(t, 0x1000), closed: make(map[string]bool),
 	}
 	conn := &objectCleanupConnection{
 		dcomConn: &dcomConn{
-			rpcCtx: t.Context(), serverOXID: 1, remoteUnknown: &dcom.IPID{Data1: 9},
-			serverConn: &objectCleanupRPC{state: state, role: "server"},
+			rpcCtx:        t.Context(),
+			serverIPID:    &dcom.IPID{Data1: 8},
+			serverOXID:    1,
+			remoteUnknown: &dcom.IPID{Data1: 9},
+			serverConn:    &objectCleanupRPC{state: state, role: "server"},
 		},
 		bind: func(_ context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
 			var role string
@@ -302,6 +308,18 @@ func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {
 				t.Fatalf("incomplete cleanup: %+v", state)
 			}
 		})
+	}
+}
+
+func TestBrowseDiscardsResultsOnReferenceReleaseFailure(t *testing.T) {
+	server, state := newObjectCleanupServer(t, "release")
+	conn := server.conn.(*objectCleanupConnection)
+	result, err := conn.browseItemIDs(t.Context(), browseQuery{kind: binding.BrowseTypeFlat})
+	if result != nil || !errors.Is(err, state.cleanupErr) {
+		t.Fatalf("browse returned %v, error=%v", result, err)
+	}
+	if !state.released || !state.closed["browse"] || !state.closed["remote"] {
+		t.Fatalf("incomplete cleanup: %+v", state)
 	}
 }
 
@@ -497,5 +515,23 @@ func TestCanceledBrowseWithUnconfirmedPingRequiresReconnect(t *testing.T) {
 	}
 	if _, err := server.GetServerStatus(t.Context()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("unconfirmed registration did not invalidate the session: %v", err)
+	}
+}
+
+func TestServerQueriesRejectForeignExporter(t *testing.T) {
+	for _, op := range []string{"browse", "properties"} {
+		t.Run(op, func(t *testing.T) {
+			server, state := newObjectCleanupServer(t, "")
+			state.queryOXID = 2
+			var err error
+			if op == "browse" {
+				_, err = server.BrowseItemIDs(t.Context())
+			} else {
+				_, err = server.ItemProperties(t.Context(), "Pump.Value")
+			}
+			if err == nil || state.released || !state.closed["remote"] || state.closed[op] {
+				t.Fatalf("error=%v released=%t closed=%v", err, state.released, state.closed)
+			}
+		})
 	}
 }

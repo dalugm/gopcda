@@ -156,8 +156,19 @@ func TestConnectPreservesActivationFailureCauses(t *testing.T) {
 						},
 						close: closeConn(&epmCloses, epmCleanupErr),
 					}
+					release := &serverReleaseConn{
+						releaseErr: errors.New("reference release failed"),
+					}
 					object := &activationFailureConn{
-						bind:  fail,
+						bind: func(ctx context.Context) error {
+							if original == nil {
+								return fail(ctx)
+							}
+							return ctx.Err()
+						},
+						invoke: func(ctx context.Context, op dcerpc.Operation) error {
+							return (&serverReleaseBinding{owner: release}).Invoke(ctx, op)
+						},
 						close: closeConn(&serverCloses, serverCleanupErr),
 					}
 					dials := 0
@@ -208,6 +219,20 @@ func TestConnectPreservesActivationFailureCauses(t *testing.T) {
 							serverCloses,
 							err,
 						)
+					}
+					if stage.name == "bind interface" {
+						refs := release.request.InterfaceReferences
+						if len(release.events) != 1 || !errors.Is(err, release.releaseErr) ||
+							release.deadline.IsZero() || len(refs) != 1 ||
+							refs[0] == nil || refs[0].IPID == nil ||
+							refs[0].IPID.Data1 != 10 || refs[0].PublicReferencesCount != 1 {
+							t.Fatalf(
+								"activated reference cleanup: events=%v refs=%v err=%v",
+								release.events,
+								refs,
+								err,
+							)
+						}
 					}
 					if !errors.Is(err, original) ||
 						errors.Is(err, epmCleanupErr) != (stage.epmCloses > 0) ||

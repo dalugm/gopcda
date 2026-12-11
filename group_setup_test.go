@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,7 +21,8 @@ type groupSetupConn struct {
 	lifetime       context.Context
 	groupReference *dcom.InterfacePointer
 	removed        int
-	released       int
+	released       []uint32
+	queryResponse  *rem.RemoteQueryInterfaceResponse
 	closed         bool
 	closeErr       error
 }
@@ -60,18 +62,21 @@ func (c *groupSetupConn) Invoke(
 	}
 	switch op.OpNum() {
 	case 3:
+		if c.queryResponse != nil {
+			return operationResponse(op, c.queryResponse)
+		}
 		return operationResponse(op, &rem.RemoteQueryInterfaceResponse{
 			IIDsCount: 2,
 			QueryInterfaceResults: []*dcom.RemoteQueryInterfaceResult{
 				{
 					Std: &dcom.StdObjectReference{
-						IPID:                  &dcom.IPID{Data1: 11},
+						OXID: 1, IPID: &dcom.IPID{Data1: 11},
 						PublicReferencesCount: 1,
 					},
 				},
 				{
 					Std: &dcom.StdObjectReference{
-						IPID:                  &dcom.IPID{Data1: 12},
+						OXID: 1, IPID: &dcom.IPID{Data1: 12},
 						PublicReferencesCount: 1,
 					},
 				},
@@ -86,7 +91,9 @@ func (c *groupSetupConn) Invoke(
 		if err := ndr.Unmarshal(data, &request); err != nil {
 			return err
 		}
-		c.released += len(request.InterfaceReferences)
+		for _, ref := range request.InterfaceReferences {
+			c.released = append(c.released, ref.IPID.Data1)
+		}
 		return operationResponse(op, &rem.RemoteReleaseResponse{})
 	default:
 		return errors.New("unexpected remote reference operation")
@@ -176,7 +183,7 @@ func TestPersistentGroupSetupCancellationReleasesReferences(t *testing.T) {
 				if !errors.Is(firstErrorLeaf(err), wantPrimary) {
 					t.Fatalf("setup cancellation lost its precedence: %v", err)
 				}
-				if remote == nil || remote.released != 3 || !remote.closed ||
+				if remote == nil || len(remote.released) != 3 || !remote.closed ||
 					remote.lifetime.Err() == nil ||
 					server.removed != 1 {
 					t.Fatalf(
@@ -286,7 +293,7 @@ func TestGroupCancellationBeforeRetentionPreservesSession(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
-		if remote == nil || remote.released != 3 || server.removed != 1 {
+		if remote == nil || len(remote.released) != 3 || server.removed != 1 {
 			t.Fatalf(
 				"group cancellation skipped cleanup: remote=%+v removed=%d",
 				remote,
@@ -305,4 +312,74 @@ func TestGroupCancellationBeforeRetentionPreservesSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+func TestGroupSetupReleasesOnlyAcquiredLocalInterfaces(t *testing.T) {
+	good := &dcom.RemoteQueryInterfaceResult{Std: &dcom.StdObjectReference{
+		OXID: 1, IPID: &dcom.IPID{Data1: 21}, PublicReferencesCount: 1,
+	}}
+	foreign := &dcom.RemoteQueryInterfaceResult{Std: &dcom.StdObjectReference{
+		OXID: 2, IPID: &dcom.IPID{Data1: 22}, PublicReferencesCount: 1,
+	}}
+	failed := &dcom.RemoteQueryInterfaceResult{HResult: -2147467262}
+	for _, tt := range []struct {
+		name    string
+		results []*dcom.RemoteQueryInterfaceResult
+	}{
+		{"foreign first", []*dcom.RemoteQueryInterfaceResult{foreign, good}},
+		{"failed last", []*dcom.RemoteQueryInterfaceResult{good, failed}},
+		{"zero IPID", []*dcom.RemoteQueryInterfaceResult{good, {Std: &dcom.StdObjectReference{OXID: 1, IPID: &dcom.IPID{}, PublicReferencesCount: 1}}}},
+		{"zero public references", []*dcom.RemoteQueryInterfaceResult{good, {Std: &dcom.StdObjectReference{OXID: 1, IPID: &dcom.IPID{Data1: 23}}}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := &groupSetupConn{
+				lifetime:       t.Context(),
+				groupReference: groupSetupReference(t, sorfNoPing),
+			}
+			c := &dcomConn{
+				rpcCtx:        t.Context(),
+				serverConn:    server,
+				serverOXID:    1,
+				remoteUnknown: &dcom.IPID{Data1: 9},
+			}
+			remote := &groupSetupConn{
+				lifetime: t.Context(),
+				queryResponse: &rem.RemoteQueryInterfaceResponse{
+					IIDsCount:             2,
+					QueryInterfaceResults: tt.results,
+				},
+			}
+			_, err := c.openPersistentGroup(
+				t.Context(),
+				"test",
+				500,
+				0,
+				func(_ context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
+					if !iid.Equals(rem.RemoteUnknownSyntaxV0_0.IfUUID) {
+						t.Fatalf("group bound an interface after an incomplete query")
+					}
+					return remote, nil
+				},
+			)
+			if err == nil || !slices.Equal(remote.released, []uint32{10, 21}) ||
+				server.removed != 1 ||
+				!remote.closed {
+				t.Fatalf(
+					"error=%v released=%v removed=%d closed=%t",
+					err,
+					remote.released,
+					server.removed,
+					remote.closed,
+				)
+			}
+			if tt.results[1] == failed {
+				if hr, ok := errors.AsType[*HRESULTError](
+					err,
+				); !ok ||
+					hr.Code != uint32(failed.HResult) {
+					t.Fatalf("lost interface HRESULT: %v", err)
+				}
+			}
+		})
+	}
 }

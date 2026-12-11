@@ -12,8 +12,10 @@ import (
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 )
 
+const defaultCleanupTimeout = 10 * time.Second
+
 func cleanupContext() (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), 10*time.Second)
+	return context.WithTimeout(context.Background(), defaultCleanupTimeout)
 }
 
 // beginObjectOperation reserves the session until the caller finishes remote
@@ -108,22 +110,21 @@ func (c *dcomConn) releaseServerReference(ctx context.Context) error {
 		return errors.New("activation omitted server interface for release")
 	}
 	auth := newNTLMContext(ctx, c.cfg)
-	// Bind IRemUnknown on the existing object transport, without sending its
-	// methods on IOPCServer's presentation context. closeContext owns the shared
-	// transport; closing this bound client separately would close it twice.
+	// IRemUnknown needs its own presentation context. The caller closes the
+	// shared object transport after the release.
 	client, err := rem.NewRemoteUnknownClient(auth, c.serverConn,
 		dcerpc.WithSeal(), dcerpc.WithTargetName(c.cfg.Host),
 	)
 	if err != nil {
 		return fmt.Errorf("bind IRemUnknown for server reference release: %w", err)
 	}
-	_, err = client.IPID(ctx, c.remoteUnknown).RemoteRelease(ctx, &rem.RemoteReleaseRequest{
-		This:                     orpcThis(),
-		InterfaceReferencesCount: 1,
-		InterfaceReferences: []*dcom.RemoteInterfaceReference{
+	err = releaseReferences(
+		ctx,
+		client.IPID(ctx, c.remoteUnknown),
+		[]*dcom.RemoteInterfaceReference{
 			{IPID: c.serverIPID, PublicReferencesCount: c.serverRefs},
 		},
-	})
+	)
 	if err != nil {
 		return fmt.Errorf("release activated server reference: %w", err)
 	}

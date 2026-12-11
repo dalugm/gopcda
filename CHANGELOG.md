@@ -10,8 +10,12 @@
   confirmed. Further enumeration requires a fresh session. The CLI rejects
   an explicitly empty parent before connecting.
 - Browse stops with an error after three consecutive full pages yield no new IDs.
+- If binding an activated interface fails, the client attempts to release the
+  granted reference before closing the object transport.
 - Fixed NTLM authentication with a domain-qualified username and an empty
   `ServerConfig.Domain`.
+- Added validation of the object exporter and IPID before using or releasing queried
+  interfaces, including partially successful group setup.
 
 ## v0.4.0 (2026-12-11)
 

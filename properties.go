@@ -2,13 +2,11 @@ package opcda
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
-	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
 
@@ -61,87 +59,15 @@ func (c *dcomConn) itemPropertiesWithBind(
 	ctx context.Context,
 	id string,
 	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
-) (_ []ItemProperty, retErr error) {
-	if err := c.beginObjectOperation(); err != nil {
-		return nil, err
-	}
-	defer c.groupOps.Done()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if c.remoteUnknown == nil {
-		return nil, errors.New("activation omitted IRemUnknown")
-	}
-	remoteConn, cancelRemote, err := bindCleanupTransport(
-		ctx, c.rpcCtx, func(bindCtx context.Context) (dcerpc.Conn, error) {
-			return bind(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
-		},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("bind IRemUnknown: %w", err)
-	}
-	defer cancelRemote()
-	defer func() { retErr = errors.Join(retErr, closeRPC(remoteConn)) }()
-	remote, err := rem.NewRemoteUnknownClient(ctx, remoteConn, dcerpc.WithNoBind(remoteConn))
-	if err != nil {
-		return nil, err
-	}
-	remote = remote.IPID(ctx, c.remoteUnknown)
-	qi, err := remote.RemoteQueryInterface(
-		ctx,
-		&rem.RemoteQueryInterfaceRequest{
-			This:            orpcThis(),
-			IPID:            c.serverIPID.GUID(),
-			ReferencesCount: 1,
-			IIDsCount:       1,
-			IIDs:            []*dcom.IID{props.ItemPropertiesIID},
-		},
-	)
-	if err != nil {
-		return nil, fmt.Errorf("QueryInterface IOPCItemProperties: %w", err)
-	}
-	if qi == nil || len(qi.QueryInterfaceResults) != 1 || qi.QueryInterfaceResults[0] == nil {
-		return nil, errors.New("IOPCItemProperties: missing QueryInterface result")
-	}
-	result := qi.QueryInterfaceResults[0]
-	if result.HResult < 0 {
-		return nil, hresultError("IOPCItemProperties unavailable", id, result.HResult)
-	}
-	if result.Std == nil || result.Std.IPID == nil {
-		return nil, errors.New("IOPCItemProperties: missing object reference")
-	}
-	defer func() {
-		cleanup, cancel := cleanupContext()
-		defer cancel()
-		response, err := remote.RemoteRelease(
-			cleanup,
-			&rem.RemoteReleaseRequest{
-				This:                     orpcThis(),
-				InterfaceReferencesCount: 1,
-				InterfaceReferences: []*dcom.RemoteInterfaceReference{
-					{
-						IPID:                  result.Std.IPID,
-						PublicReferencesCount: result.Std.PublicReferencesCount,
-					},
-				},
-			},
-		)
-		if err == nil && response != nil && response.Return < 0 {
-			err = hresultError("release IOPCItemProperties", id, response.Return)
-		}
-		if err != nil {
-			retErr = errors.Join(retErr, fmt.Errorf("release IOPCItemProperties: %w", err))
-		}
-	}()
-	if result.Std.OXID != c.serverOXID {
-		return nil, errors.New("IOPCItemProperties uses a different object exporter")
-	}
-	conn, err := bind(ctx, props.ItemPropertiesSyntaxUUID)
-	if err != nil {
-		return nil, fmt.Errorf("bind IOPCItemProperties: %w", err)
-	}
-	defer func() { retErr = errors.Join(retErr, closeRPC(conn)) }()
-	return readProperties(ctx, conn, result.Std.IPID, id)
+) ([]ItemProperty, error) {
+	return withServerInterface(ctx, c, bind, serverInterface{
+		name:           "IOPCItemProperties",
+		iid:            props.ItemPropertiesIID,
+		syntax:         props.ItemPropertiesSyntaxUUID,
+		releaseTimeout: defaultCleanupTimeout,
+	}, func(conn dcerpc.Conn, ipid *dcom.IPID, _ *[]*dcom.RemoteInterfaceReference) ([]ItemProperty, error) {
+		return readProperties(ctx, conn, ipid, id)
+	})
 }
 
 func readProperties(

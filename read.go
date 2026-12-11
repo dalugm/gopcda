@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
-	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	serverbinding "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
@@ -88,26 +86,12 @@ func (c *dcomConn) withSingleItem(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if c.remoteUnknown == nil || c.remoteUnknown.UUID().Equals(&uuid.UUID{}) {
-		return errors.New("activation omitted IRemUnknown")
-	}
-	remoteConn, cancelRemote, err := bindCleanupTransport(
-		ctx,
-		c.rpcCtx,
-		func(bindCtx context.Context) (dcerpc.Conn, error) {
-			return bind(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("bind IRemUnknown: %w", err)
-	}
-	defer cancelRemote()
-	defer func() { retErr = errors.Join(retErr, closeRPC(remoteConn)) }()
-	remoteClient, err := rem.NewRemoteUnknownClient(ctx, remoteConn, dcerpc.WithNoBind(remoteConn))
+	remote, cancelRemote, err := c.bindRemoteUnknown(ctx, bind)
 	if err != nil {
 		return err
 	}
-	remoteClient = remoteClient.IPID(ctx, c.remoteUnknown)
+	defer cancelRemote()
+	defer func() { retErr = errors.Join(retErr, closeRPC(remote.Conn())) }()
 	group := &addGroupResp{}
 	req := &addGroupReq{
 		Name:          "",
@@ -124,21 +108,11 @@ func (c *dcomConn) withSingleItem(
 	}
 	var refs []*dcom.RemoteInterfaceReference
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cleanup, cancel := cleanupContext()
 		defer cancel()
-		var releaseErr error
-		if len(refs) > 0 {
-			_, releaseErr = remoteClient.RemoteRelease(
-				cleanup,
-				&rem.RemoteReleaseRequest{
-					This:                     orpcThis(),
-					InterfaceReferencesCount: uint16(len(refs)),
-					InterfaceReferences:      refs,
-				},
-			)
-			if releaseErr != nil {
-				releaseErr = fmt.Errorf("release item interfaces: %w", releaseErr)
-			}
+		releaseErr := releaseReferences(cleanup, remote, refs)
+		if releaseErr != nil {
+			releaseErr = fmt.Errorf("release item interfaces: %w", releaseErr)
 		}
 		removed := &hresultResponse{}
 		removeErr := c.invokeServer(
@@ -164,13 +138,7 @@ func (c *dcomConn) withSingleItem(
 	if itemRef.OXID != c.serverOXID {
 		return errors.New("group uses a different object exporter")
 	}
-	refs = append(
-		refs,
-		&dcom.RemoteInterfaceReference{
-			IPID:                  itemRef.IPID,
-			PublicReferencesCount: itemRef.PublicReferencesCount,
-		},
-	)
+	refs = append(refs, remoteReference(itemRef))
 	itemConn, err := bind(ctx, iopcItemMgtIID.GUID().UUID())
 	if err != nil {
 		return fmt.Errorf("bind IOPCItemMgt: %w", err)
@@ -191,40 +159,15 @@ func (c *dcomConn) withSingleItem(
 	if err := added.check(); err != nil {
 		return err
 	}
-	qi, err := remoteClient.RemoteQueryInterface(
-		ctx,
-		&rem.RemoteQueryInterfaceRequest{
-			This:            orpcThis(),
-			IPID:            itemRef.IPID.GUID(),
-			ReferencesCount: 1,
-			IIDsCount:       1,
-			IIDs:            []*dcom.IID{iopcSyncIOIID},
-		},
-	)
+	syncRefs, err := c.queryInterfaces(ctx, remote, itemRef.IPID, iopcSyncIOIID)
+	refs = append(refs, syncRefs...)
 	if err != nil {
 		return fmt.Errorf("QueryInterface IOPCSyncIO: %w", err)
 	}
-	if len(qi.QueryInterfaceResults) != 1 || qi.QueryInterfaceResults[0] == nil {
-		return errors.New("missing IOPCSyncIO result")
-	}
-	q := qi.QueryInterfaceResults[0]
-	if q.HResult != 0 {
-		return hresultError("IOPCSyncIO", "", q.HResult)
-	}
-	if q.Std == nil || q.Std.IPID == nil {
-		return errors.New("missing IOPCSyncIO IPID")
-	}
-	refs = append(
-		refs,
-		&dcom.RemoteInterfaceReference{
-			IPID:                  q.Std.IPID,
-			PublicReferencesCount: q.Std.PublicReferencesCount,
-		},
-	)
 	syncConn, err := bind(ctx, iopcSyncIOIID.GUID().UUID())
 	if err != nil {
 		return fmt.Errorf("bind IOPCSyncIO: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, closeRPC(syncConn)) }()
-	return action(syncConn, q.Std.IPID, added)
+	return action(syncConn, syncRefs[0].IPID, added)
 }

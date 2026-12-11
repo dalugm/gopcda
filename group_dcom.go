@@ -21,21 +21,21 @@ type registeredItem struct {
 	canonical              uint16
 }
 type persistentGroup struct {
-	bindCtx                                context.Context
-	bindCancel                             context.CancelFunc
-	remCancel                              context.CancelFunc
-	gate                                   chan struct{}
-	closed                                 bool
-	handle                                 int
-	nextClientHandle                       uint32
-	items                                  map[string]registeredItem
-	itemConn, syncConn, stateConn, remConn dcerpc.Conn
-	itemIPID, syncIPID, stateIPID          *dcom.IPID
-	remoteClient                           rem.RemoteUnknownClient
-	refs                                   []*dcom.RemoteInterfaceReference
-	oid                                    uint64
-	pinged                                 bool
-	rate                                   uint32
+	bindCtx                       context.Context
+	bindCancel                    context.CancelFunc
+	remCancel                     context.CancelFunc
+	gate                          chan struct{}
+	closed                        bool
+	handle                        int
+	nextClientHandle              uint32
+	items                         map[string]registeredItem
+	itemConn, syncConn, stateConn dcerpc.Conn
+	itemIPID, syncIPID, stateIPID *dcom.IPID
+	remoteClient                  rem.RemoteUnknownClient
+	refs                          []*dcom.RemoteInterfaceReference
+	oid                           uint64
+	pinged                        bool
+	rate                          uint32
 }
 
 func newPersistentGroup() *persistentGroup {
@@ -157,26 +157,11 @@ func (c *dcomConn) openPersistentGroup(
 			retErr = errors.Join(retErr, c.disposeGroup(cleanup, g, created))
 		}
 	}()
-	if c.remoteUnknown == nil {
-		return g, errors.New("activation omitted IRemUnknown")
-	}
 	var err error
-	// RemRelease must remain usable if a later setup call is canceled.
-	g.remConn, g.remCancel, err = bindCleanupTransport(
-		ctx,
-		c.rpcCtx,
-		func(bindCtx context.Context) (dcerpc.Conn, error) {
-			return bind(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
-		},
-	)
+	g.remoteClient, g.remCancel, err = c.bindRemoteUnknown(ctx, bind)
 	if err != nil {
 		return g, err
 	}
-	g.remoteClient, err = rem.NewRemoteUnknownClient(ctx, g.remConn, dcerpc.WithNoBind(g.remConn))
-	if err != nil {
-		return g, err
-	}
-	g.remoteClient = g.remoteClient.IPID(ctx, c.remoteUnknown)
 	response := &addGroupResp{}
 	if err := c.invokeServer(
 		ctx,
@@ -202,55 +187,25 @@ func (c *dcomConn) openPersistentGroup(
 	if err != nil {
 		return g, err
 	}
-	g.refs = append(
-		g.refs,
-		&dcom.RemoteInterfaceReference{
-			IPID:                  ref.IPID,
-			PublicReferencesCount: ref.PublicReferencesCount,
-		},
-	)
-	g.itemIPID = ref.IPID
-	g.oid = ref.OID
 	if ref.OXID != c.serverOXID {
 		return g, errors.New("group belongs to another object exporter")
 	}
-	qi, err := g.remoteClient.RemoteQueryInterface(
+	g.refs = append(g.refs, remoteReference(ref))
+	g.itemIPID = ref.IPID
+	g.oid = ref.OID
+	groupRefs, err := c.queryInterfaces(
 		ctx,
-		&rem.RemoteQueryInterfaceRequest{
-			This:            orpcThis(),
-			IPID:            ref.IPID.GUID(),
-			ReferencesCount: 1,
-			IIDsCount:       2,
-			IIDs:            []*dcom.IID{iopcSyncIOIID, iopcGroupStateMgtIID},
-		},
+		g.remoteClient,
+		ref.IPID,
+		iopcSyncIOIID,
+		iopcGroupStateMgtIID,
 	)
+	g.refs = append(g.refs, groupRefs...)
 	if err != nil {
-		return g, err
+		return g, fmt.Errorf("QueryInterface group: %w", err)
 	}
-	if len(qi.QueryInterfaceResults) != 2 {
-		return g, errors.New("missing group interface results")
-	}
-	for _, q := range qi.QueryInterfaceResults {
-		if q != nil && q.HResult == 0 && q.Std != nil && q.Std.IPID != nil {
-			g.refs = append(
-				g.refs,
-				&dcom.RemoteInterfaceReference{
-					IPID:                  q.Std.IPID,
-					PublicReferencesCount: q.Std.PublicReferencesCount,
-				},
-			)
-		}
-	}
-	for _, q := range qi.QueryInterfaceResults {
-		if q != nil && q.HResult != 0 {
-			return g, hresultError("QueryInterface group", "", q.HResult)
-		}
-		if q == nil || q.Std == nil || q.Std.IPID == nil {
-			return g, errors.New("IOPCSyncIO or IOPCGroupStateMgt unavailable")
-		}
-	}
-	g.syncIPID = qi.QueryInterfaceResults[0].Std.IPID
-	g.stateIPID = qi.QueryInterfaceResults[1].Std.IPID
+	g.syncIPID = groupRefs[0].IPID
+	g.stateIPID = groupRefs[1].IPID
 	g.itemConn, err = bind(g.bindCtx, iopcItemMgtIID.GUID().UUID())
 	if err != nil {
 		return g, err
@@ -288,14 +243,7 @@ func (c *dcomConn) disposeGroup(ctx context.Context, g *persistentGroup, created
 	}
 
 	if len(g.refs) > 0 && g.remoteClient != nil {
-		_, err := g.remoteClient.RemoteRelease(
-			ctx,
-			&rem.RemoteReleaseRequest{
-				This:                     orpcThis(),
-				InterfaceReferencesCount: uint16(len(g.refs)),
-				InterfaceReferences:      g.refs,
-			},
-		)
+		err := releaseReferences(ctx, g.remoteClient, g.refs)
 		errs = append(errs, err)
 	}
 	if created {
@@ -315,10 +263,8 @@ func (c *dcomConn) disposeGroup(ctx context.Context, g *persistentGroup, created
 	if g.pinged {
 		errs = append(errs, c.releaseRetiredObject(ctx, g.oid))
 	}
-	for _, conn := range []dcerpc.Conn{g.remConn} {
-		if conn != nil {
-			errs = append(errs, conn.Close(ctx))
-		}
+	if g.remoteClient != nil {
+		errs = append(errs, g.remoteClient.Conn().Close(ctx))
 	}
 	return errors.Join(errs...)
 }

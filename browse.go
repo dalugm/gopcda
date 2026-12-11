@@ -12,7 +12,6 @@ import (
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
-	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	ienumstring "github.com/oiweiwei/go-msrpc/msrpc/dcom/urlmon/ienumstring/v0"
 	opcdabinding "github.com/oiweiwei/go-opcda/opc/opcda"
 	iopcbrowse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
@@ -357,83 +356,14 @@ func withBrowseInterface[T any](
 	c *dcomConn,
 	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
 	run func(dcerpc.Conn, *dcom.IPID, *[]*dcom.RemoteInterfaceReference) (T, error),
-) (value T, retErr error) {
-	if err := c.beginObjectOperation(); err != nil {
-		return value, err
-	}
-	defer c.groupOps.Done()
-	if err := ctx.Err(); err != nil {
-		return value, err
-	}
-	if c.remoteUnknown == nil || c.remoteUnknown.UUID().Equals(&uuid.UUID{}) {
-		return value, errors.New("activation omitted IRemUnknown IPID")
-	}
-	remoteConn, cancelRemote, err := bindCleanupTransport(
-		ctx,
-		c.rpcCtx,
-		func(bindCtx context.Context) (dcerpc.Conn, error) {
-			return bind(bindCtx, rem.RemoteUnknownSyntaxV0_0.IfUUID)
-		},
-	)
-	if err != nil {
-		return value, fmt.Errorf("bind IRemUnknown: %w", err)
-	}
-	defer cancelRemote()
-	defer func() { retErr = errors.Join(retErr, closeRPC(remoteConn)) }()
-	remoteClient, err := rem.NewRemoteUnknownClient(ctx, remoteConn, dcerpc.WithNoBind(remoteConn))
-	if err != nil {
-		return value, err
-	}
-	remoteClient = remoteClient.IPID(ctx, c.remoteUnknown)
-	qi, err := remoteClient.RemoteQueryInterface(
-		ctx,
-		&rem.RemoteQueryInterfaceRequest{
-			This:            orpcThis(),
-			IPID:            c.serverIPID.GUID(),
-			ReferencesCount: 1,
-			IIDsCount:       1,
-			IIDs:            []*dcom.IID{iopcbrowse.BrowseServerAddressSpaceIID},
-		},
-	)
-	if err != nil {
-		return value, fmt.Errorf("QueryInterface DA2 browse: %w", err)
-	}
-	if len(qi.QueryInterfaceResults) != 1 || qi.QueryInterfaceResults[0] == nil {
-		return value, errors.New("QueryInterface DA2 browse: missing result")
-	}
-	result := qi.QueryInterfaceResults[0]
-	if result.HResult != 0 {
-		return value, hresultError("DA2 browse unavailable", "", result.HResult)
-	}
-	if result.Std == nil || result.Std.IPID == nil {
-		return value, errors.New("DA2 browse: missing object reference")
-	}
-	refs := []*dcom.RemoteInterfaceReference{
-		{IPID: result.Std.IPID, PublicReferencesCount: result.Std.PublicReferencesCount},
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_, err := remoteClient.RemoteRelease(
-			cleanup,
-			&rem.RemoteReleaseRequest{
-				This:                     orpcThis(),
-				InterfaceReferencesCount: uint16(len(refs)),
-				InterfaceReferences:      refs,
-			},
-		)
-		if err != nil {
-			var zero T
-			value = zero
-			retErr = errors.Join(retErr, fmt.Errorf("release browse references: %w", err))
-		}
-	}()
-	browseConn, err := bind(ctx, browseIID)
-	if err != nil {
-		return value, fmt.Errorf("bind DA2 browse: %w", err)
-	}
-	defer func() { retErr = errors.Join(retErr, closeRPC(browseConn)) }()
-	return run(browseConn, result.Std.IPID, &refs)
+) (T, error) {
+	return withServerInterface(ctx, c, bind, serverInterface{
+		name:                  "DA2 browse",
+		iid:                   iopcbrowse.BrowseServerAddressSpaceIID,
+		syntax:                browseIID,
+		releaseTimeout:        5 * time.Second,
+		discardOnReleaseError: true,
+	}, run)
 }
 
 func (c *dcomConn) enumerateItemIDs(
@@ -477,13 +407,7 @@ func (c *dcomConn) enumerateItemIDs(
 			"enumerator belongs to another object exporter; endpoint resolution is not implemented",
 		)
 	}
-	*refs = append(
-		*refs,
-		&dcom.RemoteInterfaceReference{
-			IPID:                  std.IPID,
-			PublicReferencesCount: std.PublicReferencesCount,
-		},
-	)
+	*refs = append(*refs, remoteReference(std))
 	if browse.hresult == 1 {
 		return []string{}, nil
 	}
