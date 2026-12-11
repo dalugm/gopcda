@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	"github.com/oiweiwei/go-msrpc/ssp/credential"
+	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
 
 func transportSettings(opts []dcerpc.Option) dcerpc.Transport {
@@ -65,5 +67,33 @@ func TestNegativeNetworkTimeoutNeverConnects(t *testing.T) {
 	)
 	if err == nil || !strings.Contains(err.Error(), "network timeout") {
 		t.Fatalf("invalid timeout not rejected by resolver: %v", err)
+	}
+}
+
+func TestNTLMCredentials(t *testing.T) {
+	for _, tt := range []struct{ domain, username, wantDomain string }{
+		{"EXAMPLE", "operator", "EXAMPLE"},
+		{"", "operator", ""},
+		{"", "EXAMPLE\\operator", "EXAMPLE"},
+		{"", "operator@example.test", "example.test"},
+		{"EXAMPLE", "operator@other.test", "EXAMPLE"},
+	} {
+		ctx := newNTLMContext(
+			t.Context(),
+			ServerConfig{Domain: tt.domain, Username: tt.username, Password: "fixture"},
+		)
+		stored := gssapi.GetCredential(ctx, "", nil, gssapi.InitiateOnly)
+		if stored == nil {
+			t.Fatal("missing NTLM credential")
+		}
+		got, ok := stored.Value().(credential.Password)
+		if !ok || got.UserName() != "operator" || got.DomainName() != tt.wantDomain ||
+			got.Password() != "fixture" {
+			t.Errorf(
+				"unexpected NTLM credential for domain %q and username %q",
+				tt.domain,
+				tt.username,
+			)
+		}
 	}
 }

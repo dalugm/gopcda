@@ -10,6 +10,8 @@
   confirmed. Further enumeration requires a fresh session. The CLI rejects
   an explicitly empty parent before connecting.
 - Browse stops with an error after three consecutive full pages yield no new IDs.
+- Fixed NTLM authentication with a domain-qualified username and an empty
+  `ServerConfig.Domain`.
 
 ## v0.4.0 (2026-12-11)
 

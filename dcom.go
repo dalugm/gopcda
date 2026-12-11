@@ -19,8 +19,6 @@ import (
 	oaut "github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	dtyp "github.com/oiweiwei/go-msrpc/msrpc/dtyp"
 	"github.com/oiweiwei/go-msrpc/ssp"
-	"github.com/oiweiwei/go-msrpc/ssp/credential"
-	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 	"github.com/oiweiwei/go-opcda/opc/opcda/iopcgroupstatemgt/v0"
 	"github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	"github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
@@ -98,14 +96,7 @@ func activateWithDial(
 			rpcCancel()
 		}
 	}()
-	ctx = rpcCtx
-
-	creds := credential.NewFromPassword(cfg.Domain+"\\"+cfg.Username, cfg.Password)
-	ctx = gssapi.NewSecurityContext(ctx,
-		gssapi.WithCredential(creds),
-
-		gssapi.WithMechanismFactory(ssp.NTLM),
-	)
+	ctx = newNTLMContext(rpcCtx, cfg)
 
 	epmConn, err := dial(ctx, cfg.Host,
 		transportOptions(cfg,

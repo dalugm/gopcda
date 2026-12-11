@@ -52,8 +52,8 @@ const DefaultNetworkTimeout = 10 * time.Second
 // ServerConfig holds connection parameters for an OPC DA server.
 type ServerConfig struct {
 	Host     string // server hostname or IP
-	Domain   string // Windows domain
-	Username string
+	Domain   string // Windows domain. An explicit value takes precedence over the domain in Username.
+	Username string // Username, DOMAIN\user or user@domain.
 	Password string
 	CLSID    string // COM CLSID (e.g. "{F8582CF2-88FB-11D0-B850-00C0F0104305}")
 	ProgID   string // Resolved through remote OPCEnum when CLSID is empty.

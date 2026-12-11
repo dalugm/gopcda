@@ -138,6 +138,10 @@ operation context to each call and always close the server with
 `Close(ctx)`, checking its cleanup error.  Use a fresh cleanup context
 if the operation context has already expired.  The connection
 maintains DCOM keepalive even when no persistent group exists.
+
+Credentials can use separate `Domain` and `Username` fields or a qualified
+`Username` such as `DOMAIN\user` or `user@example.test`.
+
 `ServerConfig.NetworkTimeout` limits TCP dialing and individual RPC
 network interactions. Zero uses `DefaultNetworkTimeout` (10 seconds);
 negative values are rejected. Shorter operation contexts and internal

@@ -10,8 +10,6 @@ import (
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	exporter "github.com/oiweiwei/go-msrpc/msrpc/dcom/iobjectexporter/v0"
 	"github.com/oiweiwei/go-msrpc/ssp"
-	"github.com/oiweiwei/go-msrpc/ssp/credential"
-	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
 
 // SORF_NOPING in a DCOM STDOBJREF exempts the object from pinging.
@@ -104,13 +102,7 @@ func (c *dcomConn) startKeepalive(
 }
 
 func (c *dcomConn) bindObjectExporter(ctx context.Context) (dcerpc.Conn, error) {
-	auth := gssapi.NewSecurityContext(
-		ctx,
-		gssapi.WithCredential(
-			credential.NewFromPassword(c.cfg.Domain+"\\"+c.cfg.Username, c.cfg.Password),
-		),
-		gssapi.WithMechanismFactory(ssp.NTLM),
-	)
+	auth := newNTLMContext(ctx, c.cfg)
 	conn, err := dcerpc.Dial(auth, c.cfg.Host,
 		transportOptions(c.cfg,
 			dcerpc.WithEndpoint("ncacn_ip_tcp:[135]"), dcerpc.WithMechanism(ssp.NTLM),

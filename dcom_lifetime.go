@@ -10,9 +10,6 @@ import (
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
-	"github.com/oiweiwei/go-msrpc/ssp"
-	"github.com/oiweiwei/go-msrpc/ssp/credential"
-	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
 
 func cleanupContext() (context.Context, context.CancelFunc) {
@@ -110,13 +107,7 @@ func (c *dcomConn) releaseServerReference(ctx context.Context) error {
 	if c.serverIPID == nil || c.serverIPID.UUID().Equals(&uuid.UUID{}) || c.serverConn == nil {
 		return errors.New("activation omitted server interface for release")
 	}
-	auth := gssapi.NewSecurityContext(
-		ctx,
-		gssapi.WithCredential(
-			credential.NewFromPassword(c.cfg.Domain+"\\"+c.cfg.Username, c.cfg.Password),
-		),
-		gssapi.WithMechanismFactory(ssp.NTLM),
-	)
+	auth := newNTLMContext(ctx, c.cfg)
 	// Bind IRemUnknown on the existing object transport, without sending its
 	// methods on IOPCServer's presentation context. closeContext owns the shared
 	// transport; closing this bound client separately would close it twice.

@@ -15,6 +15,17 @@ import (
 	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
 
+// Each transport negotiates NTLM with its own security context.
+func newNTLMContext(ctx context.Context, cfg ServerConfig) context.Context {
+	return gssapi.NewSecurityContext(
+		ctx,
+		gssapi.WithCredential(
+			credential.NewFromPassword(cfg.Username, cfg.Password, credential.Domain(cfg.Domain)),
+		),
+		gssapi.WithMechanismFactory(ssp.NTLM),
+	)
+}
+
 // transportOptions applies the same network policy to activation, object and
 // exporter transports. DialContext also observes cancellation during TCP setup;
 // the upstream fallback uses net.DialTimeout without the caller's context.
@@ -125,13 +136,7 @@ func bindCleanupTransport(
 // Each object interface has its own presentation context and IPID. Separate
 // connections avoid changing the existing IOPCServer connection's context.
 func (c *dcomConn) bindObjectInterface(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
-	ctx = gssapi.NewSecurityContext(
-		ctx,
-		gssapi.WithCredential(
-			credential.NewFromPassword(c.cfg.Domain+"\\"+c.cfg.Username, c.cfg.Password),
-		),
-		gssapi.WithMechanismFactory(ssp.NTLM),
-	)
+	ctx = newNTLMContext(ctx, c.cfg)
 	raw, err := dcerpc.Dial(
 		ctx,
 		c.cfg.Host,
