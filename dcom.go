@@ -30,6 +30,8 @@ import (
 type dcomConn struct {
 	rpcCtx          context.Context
 	rpcCancel       context.CancelFunc
+	browseGate      chan struct{}  // serializes use of this OPC server object's browse position
+	browsePosition  browsePosition // guarded by browseGate
 	groupsMu        sync.Mutex
 	groupOps        sync.WaitGroup
 	pendingRemovals map[int]bool

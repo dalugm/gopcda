@@ -34,9 +34,9 @@ func (c *objectCleanupConnection) readItem(ctx context.Context, id string) (*Rea
 
 func (c *objectCleanupConnection) browseItemIDs(
 	ctx context.Context,
-	filter string,
+	query browseQuery,
 ) ([]string, error) {
-	return c.browseItemIDsWithBind(ctx, filter, c.bind)
+	return c.browseItemIDsWithBind(ctx, query, c.bind)
 }
 
 func (c *objectCleanupConnection) itemProperties(

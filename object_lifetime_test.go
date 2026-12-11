@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"testing/synctest"
+
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 )
 
 func TestCloseWaitsForObjectCleanup(t *testing.T) {
@@ -55,7 +57,7 @@ func TestObjectOperationsRejectClosedSessionAndReleaseAdmission(t *testing.T) {
 				case "write":
 					return c.writeItem(ctx, "Item", nil)
 				case "browse":
-					_, err := c.browseItemIDs(ctx, "")
+					_, err := c.browseItemIDs(ctx, browseQuery{kind: binding.BrowseTypeFlat})
 					return err
 				default:
 					_, err := c.itemProperties(ctx, "Item")

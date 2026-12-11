@@ -20,6 +20,8 @@ type fakeServer struct {
 	closed   bool
 	id       string
 	filter   string
+	mode     string
+	parent   string
 	err      error
 	closeErr error
 }
@@ -36,6 +38,16 @@ func (f *fakeServer) BrowseItemIDsFiltered(_ context.Context, filter string) ([]
 	f.browses++
 	f.filter = filter
 	return []string{"A", "B"}, f.err
+}
+
+func (f *fakeServer) BrowseBranches(_ context.Context, parent, filter string) ([]string, error) {
+	f.mode, f.parent, f.filter = "branches", parent, filter
+	return []string{"Zone#1"}, f.err
+}
+
+func (f *fakeServer) BrowseLeaves(_ context.Context, parent, filter string) ([]string, error) {
+	f.mode, f.parent, f.filter = "leaves", parent, filter
+	return []string{"Tag[42]"}, f.err
 }
 
 func (f *fakeServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, error) {
@@ -115,6 +127,12 @@ func TestReadAndBrowseRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 		{"browse", "--filter", "Pump.*", "unexpected"},
 		{"browse", "--organization", "--filter", "Pump.*"},
 		{"browse", "--filter=", "--organization"},
+		{"browse", "--branches", "--leaves"},
+		{"browse", "--organization", "--branches"},
+		{"browse", "--organization", "parent"},
+		{"browse", "--leaves", "parent", "extra"},
+		{"browse", "--leaves", ""},
+		{"browse", "--branches", "--filter", "Area*", ""},
 	} {
 		err := run(t.Context(), args, func(string) string { return "configured" }, &bytes.Buffer{},
 			&bytes.Buffer{}, func(context.Context, opcda.ServerConfig) (server, error) {
@@ -123,6 +141,31 @@ func TestReadAndBrowseRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 			}, nil)
 		if err == nil {
 			t.Fatalf("accepted %v", args)
+		}
+	}
+}
+
+func TestBrowseOneLevel(t *testing.T) {
+	for _, tt := range []struct {
+		args                         []string
+		mode, parent, filter, output string
+	}{
+		{[]string{"browse", "--branches"}, "branches", "", "", "Zone#1\n"},
+		{[]string{"browse", "--leaves"}, "leaves", "", "", "Tag[42]\n"},
+		{[]string{"browse", "--branches", "--filter", "Area*", "Zone#1"}, "branches", "Zone#1", "Area*", "Zone#1\n"},
+		{[]string{"browse", "--leaves", "--filter", "Tag*", "Zone#1"}, "leaves", "Zone#1", "Tag*", "Tag[42]\n"},
+	} {
+		var out, diag bytes.Buffer
+		f := &fakeServer{}
+		err := run(t.Context(), tt.args, func(k string) string {
+			return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+		}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
+		if err != nil || !f.closed || f.browses != 0 {
+			t.Fatalf("%v: closed=%v flat calls=%d err=%v", tt.args, f.closed, f.browses, err)
+		}
+		if f.mode != tt.mode || f.parent != tt.parent || f.filter != tt.filter ||
+			out.String() != tt.output {
+			t.Fatalf("%v: server=%+v output=%q err=%v", tt.args, f, out.String(), err)
 		}
 	}
 }

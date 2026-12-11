@@ -8,11 +8,16 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/erref/hresult"
 )
 
+const sFalse int32 = 1 // COM S_FALSE success status.
+
 var (
 	// ErrClosed indicates the server session has been closed.
 	ErrClosed = errors.New("OPC connection is closed")
 	// ErrGroupClosed indicates a removed or closed group.
 	ErrGroupClosed = errors.New("OPC group is closed or removed")
+	// ErrBrowsePositionUnknown means a position change had no confirmed outcome.
+	// Further enumeration requires a new OPC session.
+	ErrBrowsePositionUnknown = errors.New("browse position unknown: use a new session to browse")
 	// ErrWriteOutcomeUnknown means a write may have executed. Do not blindly retry.
 	ErrWriteOutcomeUnknown = errors.New("write outcome unknown")
 	// ErrWriteNotAttempted indicates no write RPC was attempted for this item.

@@ -14,9 +14,22 @@ Check the address space organization before browsing a large server:
 go run ./cmd/opcda browse --organization
 ```
 
-Prints `hierarchical` or `flat` using `server.QueryOrganization(ctx)`,
-without enumerating items.  The regular `browse --filter PATTERN`
-command requests a flat list in either case.
+This prints `hierarchical` or `flat` without enumerating items. On a
+hierarchical server, list the root branches, then use a returned branch ID
+to search one level. For example, if the server returns `Area1`:
+
+```sh
+go run ./cmd/opcda browse --branches
+go run ./cmd/opcda browse --leaves --filter 'Pump*' 'Area1'
+```
+
+Use `--branches 'Area1'` to list its subbranches. Both options return full
+IDs and require a hierarchical namespace. Omit the parent argument to browse
+the root. If a position change returns `opcda.ErrBrowsePositionUnknown`, use
+a new session for further browsing. Plain `browse --filter PATTERN`
+requests a flat enumeration. Filter syntax and search cost depend on the server.
+
+Browsing stops with an error if three consecutive full pages add no new IDs.
 
 Query item metadata separately from value reads:
 
@@ -252,7 +265,7 @@ and write examples. DATE carries no timezone; UTC is a representation
 convention, not inferred from the server.
 
 No COM object values (`VT_UNKNOWN`/`VT_DISPATCH`), custom records
-(`VT_RECORD`), subscriptions, DA3 or hierarchical browsing, or
+(`VT_RECORD`), subscriptions, DA3 browsing, or
 cross-exporter enumeration. Use complete server ItemIDs; suffixes are
 not inferred.
 

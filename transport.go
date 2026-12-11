@@ -12,7 +12,7 @@ type connection interface {
 	writeItem(ctx context.Context, id string, value *oaut.Variant) error
 	readItem(ctx context.Context, id string) (*ReadResult, error)
 	queryOrganization(ctx context.Context) (NamespaceOrganization, error)
-	browseItemIDs(ctx context.Context, filter string) ([]string, error)
+	browseItemIDs(ctx context.Context, query browseQuery) ([]string, error)
 	itemProperties(ctx context.Context, id string) ([]ItemProperty, error)
 	addGroup(ctx context.Context, name string, updateRateMs int64, deadband float32) (*Group, error)
 	addItems(ctx context.Context, groupID int, itemIDs []string) ([]*Item, error)

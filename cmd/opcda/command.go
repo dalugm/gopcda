@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,12 +13,14 @@ import (
 	opcda "github.com/dalugm/gopcda"
 )
 
-const usage = "usage: opcda resolve PROGID | status | browse [--organization | --filter PATTERN] | properties ITEM_ID | read [--source cache|device] ITEM_ID... | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]\nConnection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD\nResolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.\nRead source defaults to device. Browse --organization prints flat or hierarchical without enumerating items. Browse filter syntax depends on the server.\nOptional: OPCDA_TIMEOUT=180s (connect + command), OPCDA_NETWORK_TIMEOUT=10s (per network interaction)\nWrite types: bool, int8/16/32/64, uint8/16/32/64, float32 (default), float64, string, date, currency, decimal, error, int, uint, empty, null"
+const usage = "usage: opcda resolve PROGID | status | browse [--filter PATTERN] | browse --organization | browse (--branches|--leaves) [--filter PATTERN] [PARENT_ID] | properties ITEM_ID | read [--source cache|device] ITEM_ID... | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]\nConnection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD\nResolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.\nRead source defaults to device. Browse --organization prints flat or hierarchical without enumerating items. Use --branches or --leaves to browse one level. Omit PARENT_ID for the root. Filter syntax depends on the server.\nOptional: OPCDA_TIMEOUT=180s (connect + command), OPCDA_NETWORK_TIMEOUT=10s (per network interaction)\nWrite types: bool, int8/16/32/64, uint8/16/32/64, float32 (default), float64, string, date, currency, decimal, error, int, uint, empty, null"
 
 type server interface {
 	GetServerStatus(context.Context) (*opcda.ServerStatus, error)
 	QueryOrganization(context.Context) (opcda.NamespaceOrganization, error)
 	BrowseItemIDsFiltered(context.Context, string) ([]string, error)
+	BrowseBranches(context.Context, string, string) ([]string, error)
+	BrowseLeaves(context.Context, string, string) ([]string, error)
 	ItemProperties(context.Context, string) ([]opcda.ItemProperty, error)
 	ReadItem(context.Context, string) (*opcda.ReadResult, error)
 	WriteItem(context.Context, string, any) error
@@ -51,25 +52,14 @@ func run(
 	}
 	var writeValue any
 	var poll *pollConfig
-	var filter string
-	var filterSet bool
-	var showOrganization bool
+	var browse browseOptions
 	readSource := opcda.SourceDevice
 	params := args[1:]
 	if args[0] == "browse" || args[0] == "read" {
 		flags := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
 		if args[0] == "browse" {
-			flags.BoolVar(
-				&showOrganization,
-				"organization",
-				false,
-				"print namespace organization without enumerating items",
-			)
-			flags.Func("filter", "server-specific browse filter", func(value string) error {
-				filter, filterSet = value, true
-				return nil
-			})
+			browse.flags(flags)
 		} else {
 			flags.Func("source", "read source (cache or device)", func(value string) error {
 				var err error
@@ -83,13 +73,14 @@ func run(
 			}
 			return err
 		}
-		if showOrganization && filterSet {
-			return errors.New("--organization and --filter cannot be combined")
-		}
 		params = flags.Args()
 	}
 	switch args[0] {
-	case "status", "browse":
+	case "browse":
+		if err := browse.setParent(params); err != nil {
+			return err
+		}
+	case "status":
 		if len(params) != 0 {
 			return fmt.Errorf("%s", usage)
 		}
@@ -221,29 +212,7 @@ func run(
 		)
 		return err
 	case "browse":
-		if showOrganization {
-			kind, err := srv.QueryOrganization(ctx)
-			if err != nil {
-				return err
-			}
-			_, err = fmt.Fprintln(out, kind)
-			return err
-		}
-		ids, err := srv.BrowseItemIDsFiltered(ctx, filter)
-		if err != nil {
-			return err
-		}
-		w := bufio.NewWriter(out)
-		for _, id := range ids {
-			if _, err := fmt.Fprintln(w, id); err != nil {
-				return err
-			}
-		}
-		if err := w.Flush(); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(diagnostics, "Browsed %d unique ItemIDs.\n", len(ids))
-		return err
+		return browse.run(ctx, srv, out, diagnostics)
 	case "write":
 		if err := srv.WriteItem(ctx, args[1], writeValue); err != nil {
 			return err

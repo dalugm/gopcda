@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Added `Server.BrowseBranches`, `Server.BrowseLeaves` and the corresponding
+  `opcda browse --branches` and `--leaves` options for one-level browsing on
+  hierarchical DA2 servers. Both accept a parent branch ID and a server-side
+  filter and return fully qualified IDs.
+- Browse calls return `ErrBrowsePositionUnknown` when a move cannot be
+  confirmed. Further enumeration requires a fresh session. The CLI rejects
+  an explicitly empty parent before connecting.
+- Browse stops with an error after three consecutive full pages yield no new IDs.
+
 ## v0.4.0 (2026-12-11)
 
 - Added `ServerConfig.AutoReconnect` for opt-in recovery of an established

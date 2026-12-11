@@ -239,10 +239,23 @@ calling application.
 ## Other operations
 
 - `server.GetServerStatus(ctx)` queries server status with a per-call deadline.
+- `server.QueryOrganization(ctx)` reports `flat` or `hierarchical` without enumerating items.
 - `server.BrowseItemIDs(ctx)` returns sorted, unique DA2 flat browse results.
 - `server.BrowseItemIDsFiltered(ctx, filter)` passes a vendor-specific filter to the server. An empty filter browses all items.
+- `server.BrowseBranches(ctx, parent, filter)` returns full IDs of immediate child branches. Use an empty parent for the root, or pass a previously returned branch ID.
+- `server.BrowseLeaves(ctx, parent, filter)` returns full ItemIDs of immediate leaves. Both hierarchical methods return sorted, unique results. An empty filter selects all children of the requested kind.
 - `server.ReadItem(ctx, itemID)` performs one synchronous device read using a temporary group.
 - `server.ItemProperties(ctx, itemID)` reads advertised properties without creating a group.
+
+Browse calls tolerate overlapping pages. Three consecutive full pages
+without a new ID stop enumeration with an error and discard the partial list.
+Any new ID resets this counter. The final partial page can contain only duplicates.
+
+If a browse position change loses its reply, the move may still execute on
+the server. The call returns both `ErrBrowsePositionUnknown` and the RPC cause
+through `errors.Is`. Further enumeration on that session returns
+`ErrBrowsePositionUnknown`. Open a new session to resume browsing. Existing
+groups, reads, writes and organization queries use independent operations.
 
 `ReadItem` and `ItemProperties` return completed results alongside any subsequent
 cleanup error. Inspect a non-nil result before returning or logging the error;
@@ -360,6 +373,9 @@ go run ./cmd/opcda status
 go run ./cmd/opcda browse
 go run ./cmd/opcda browse --organization
 go run ./cmd/opcda browse --filter 'Pump.*'
+go run ./cmd/opcda browse --branches
+go run ./cmd/opcda browse --branches 'Area1'
+go run ./cmd/opcda browse --leaves --filter 'Pump*' 'Area1'
 go run ./cmd/opcda read "Pump.Speed"
 go run ./cmd/opcda read --source cache "Pump.Speed" "Pump.Enabled"
 go run ./cmd/opcda properties "Pump.Speed"
@@ -382,6 +398,15 @@ enumerating ItemIDs. It prints `flat` or `hierarchical`. A subsequent
 `browse` still requests a flat enumeration. `browse --filter` passes its
 pattern to the server, which determines the matching syntax and the cost of
 the search. Quote patterns so the shell passes them through.
+
+On a hierarchical server, use `--branches` or `--leaves` to browse just
+the immediate children of one branch. Put flags before the optional parent
+ID. Use an ID from `--branches` exactly as printed, or omit it for the root.
+Passing an explicit empty parent, such as an empty shell variable, is an error.
+Both commands check the organization themselves and return an error on a flat
+server before requesting an enumeration. Each distinct matching child name
+requires one `GetItemID` call to resolve its full ID. Use a narrow parent
+and filter when a level has many children.
 
 `read` defaults to `--source device`. A single ItemID produces a JSON object.
 Multiple ItemIDs are registered in one group and produce a JSON array in input
@@ -518,7 +543,7 @@ this package do not need to invoke it.
 - DATE values use `time.Time` at millisecond precision, including property
   timestamps. DATE contains no timezone; UTC is a representation convention.
 - COM object values and custom records are not supported.
-- DA3 browsing, hierarchical browsing, cross-exporter enumeration and subscriptions are not implemented.
+- DA3 browsing, cross-exporter enumeration and subscriptions are not implemented.
 
 This project is under development and may still contain undiscovered issues.
 

@@ -92,6 +92,44 @@ func TestCollectItemIDs(t *testing.T) {
 	}
 }
 
+func TestBrowseStopsRepeatedFullPages(t *testing.T) {
+	calls := 0
+	ids, err := collectItemIDs(t.Context(), func(context.Context) (*enumNextResponse, error) {
+		calls++
+		if calls > 4 {
+			t.Fatal("kept fetching pages without new IDs")
+		}
+		return &enumNextResponse{values: []string{"A", "B"}, fetched: 2}, nil
+	})
+	if ids != nil || err == nil || !strings.Contains(err.Error(), "no progress") || calls != 4 {
+		t.Fatalf("got ids=%v, err=%v after %d calls", ids, err, calls)
+	}
+}
+
+func TestBrowseToleratesOverlappingPages(t *testing.T) {
+	pages := [][]string{
+		{"A", "B"},
+		{"B", "A"},
+		{"A", "B"},
+		{"B", "C"},
+		{"A", "B"},
+		{"C", "A"},
+		{"B"},
+	}
+	ids, err := collectItemIDs(t.Context(), func(context.Context) (*enumNextResponse, error) {
+		page := pages[0]
+		pages = pages[1:]
+		batch := &enumNextResponse{values: page, fetched: uint32(len(page))}
+		if len(pages) == 0 {
+			batch.hresult = sFalse
+		}
+		return batch, nil
+	})
+	if err != nil || !reflect.DeepEqual(ids, []string{"A", "B", "C"}) || len(pages) != 0 {
+		t.Fatalf("ids=%v, err=%v, remaining pages=%d", ids, err, len(pages))
+	}
+}
+
 func TestBrowseEnumeratorReference(t *testing.T) {
 	// OBJREF_STANDARD for IEnumString, with an empty resolver DUALSTRINGARRAY.
 	obj := make([]byte, 72)
@@ -139,7 +177,7 @@ type browseConnection struct {
 
 func (c *browseConnection) browseItemIDs(
 	ctx context.Context,
-	_ string,
+	_ browseQuery,
 ) ([]string, error) {
 	return c.browse(ctx)
 }

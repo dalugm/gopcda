@@ -55,16 +55,61 @@ func (s *Server) BrowseItemIDs(ctx context.Context) ([]string, error) {
 // BrowseItemIDsFiltered performs the same DA2 flat browse as BrowseItemIDs
 // with a server-specific filter. An empty filter requests all items.
 func (s *Server) BrowseItemIDsFiltered(ctx context.Context, filter string) ([]string, error) {
+	return s.browse(ctx, browseQuery{kind: opcdabinding.BrowseTypeFlat, filter: filter})
+}
+
+// BrowseBranches returns the sorted, unique, fully qualified IDs of immediate
+// child branches in a hierarchical namespace. An empty parent selects the root.
+// Pass a returned branch ID as the parent for another call. An empty filter
+// selects all child branches. Filter syntax depends on the server.
+func (s *Server) BrowseBranches(ctx context.Context, parent, filter string) ([]string, error) {
+	return s.browse(
+		ctx,
+		browseQuery{kind: opcdabinding.BrowseTypeBranch, parent: parent, filter: filter},
+	)
+}
+
+// BrowseLeaves returns the sorted, unique, fully qualified ItemIDs of immediate
+// leaves under parent in a hierarchical namespace. An empty parent selects
+// the root. An empty filter selects all child leaves. Filter syntax depends
+// on the server.
+func (s *Server) BrowseLeaves(ctx context.Context, parent, filter string) ([]string, error) {
+	return s.browse(
+		ctx,
+		browseQuery{kind: opcdabinding.BrowseTypeLeaf, parent: parent, filter: filter},
+	)
+}
+
+type browseQuery struct {
+	kind   opcdabinding.BrowseType
+	parent string
+	filter string
+}
+
+type browsePosition uint8
+
+const (
+	browseAtRoot browsePosition = iota // Initial position on a newly activated server.
+	browseNeedsRootReset
+	browsePositionUnknown
+)
+
+func (s *Server) browse(ctx context.Context, query browseQuery) ([]string, error) {
 	ctx, done := s.operationContext(ctx)
 	defer done()
 	if err := s.operationError(ctx); err != nil {
 		return nil, err
 	}
-	if !utf8.ValidString(filter) || strings.ContainsRune(filter, 0) {
+	if !utf8.ValidString(query.filter) || strings.ContainsRune(query.filter, 0) {
 		return nil, errors.New("opcda: browse filter must be valid UTF-8 without NUL")
 	}
+	if query.parent != "" {
+		if err := validateItemID(query.parent); err != nil {
+			return nil, fmt.Errorf("opcda: browse parent: %w", err)
+		}
+	}
 	ids, err := serverCall(ctx, s, func(c connection) ([]string, error) {
-		return c.browseItemIDs(ctx, filter)
+		return c.browseItemIDs(ctx, query)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("opcda: browse ItemIDs: %w", err)
@@ -76,6 +121,9 @@ func collectItemIDs(
 	ctx context.Context,
 	next func(context.Context) (*enumNextResponse, error),
 ) ([]string, error) {
+	// Allow overlapping pages, but stop a stuck enumerator even without a deadline.
+	const maxStalledPages = 3
+	stalled := 0
 	seen := make(map[string]struct{})
 	for page := 1; ; page++ {
 		if err := ctx.Err(); err != nil {
@@ -104,6 +152,7 @@ func collectItemIDs(
 		if batch.fetched != uint32(len(batch.values)) {
 			return nil, errors.New("IEnumString: inconsistent fetched count")
 		}
+		before := len(seen)
 		for _, id := range batch.values {
 			if id == "" {
 				return nil, errors.New("IEnumString: empty ItemID")
@@ -114,8 +163,17 @@ func collectItemIDs(
 		if batch.hresult == 1 {
 			break
 		}
-		if batch.fetched == 0 {
-			return nil, errors.New("IEnumString: enumeration made no progress")
+		if len(seen) > before {
+			stalled = 0
+			continue
+		}
+		stalled++
+		if batch.fetched == 0 || stalled >= maxStalledPages {
+			return nil, fmt.Errorf(
+				"IEnumString: enumeration made no progress at batch %d (%d unique ItemIDs)",
+				page,
+				len(seen),
+			)
 		}
 	}
 	ids := make([]string, 0, len(seen))
@@ -126,23 +184,134 @@ func collectItemIDs(
 	return ids, nil
 }
 
-func (c *dcomConn) browseItemIDs(ctx context.Context, filter string) ([]string, error) {
-	return c.browseItemIDsWithBind(ctx, filter, c.bindObjectInterface)
+func (c *dcomConn) browseItemIDs(ctx context.Context, query browseQuery) ([]string, error) {
+	return c.browseItemIDsWithBind(ctx, query, c.bindObjectInterface)
 }
 
 func (c *dcomConn) browseItemIDsWithBind(
 	ctx context.Context,
-	filter string,
+	query browseQuery,
 	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
 ) ([]string, error) {
+	c.groupsMu.Lock()
+	if c.browseGate == nil {
+		c.browseGate = make(chan struct{}, 1)
+	}
+	c.groupsMu.Unlock()
+	select {
+	case c.browseGate <- struct{}{}:
+		defer func() { <-c.browseGate }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.browsePosition == browsePositionUnknown {
+		return nil, ErrBrowsePositionUnknown
+	}
 	return withBrowseInterface(
 		ctx,
 		c,
 		bind,
 		func(conn dcerpc.Conn, ipid *dcom.IPID, refs *[]*dcom.RemoteInterfaceReference) ([]string, error) {
-			return c.enumerateItemIDs(ctx, filter, bind, conn, ipid, refs)
+			if query.kind != opcdabinding.BrowseTypeFlat {
+				org, err := queryOrganization(ctx, conn, ipid)
+				if err != nil {
+					return nil, err
+				}
+				if org != NamespaceHierarchical {
+					return nil, errors.New(
+						"hierarchical browse unavailable: server reports a flat namespace",
+					)
+				}
+			}
+			if query.parent != "" || c.browsePosition == browseNeedsRootReset {
+				if err := c.changeBrowsePosition(ctx, conn, ipid, query.parent); err != nil {
+					return nil, err
+				}
+			}
+			names, err := c.enumerateItemIDs(ctx, query, bind, conn, ipid, refs)
+			if err != nil || query.kind == opcdabinding.BrowseTypeFlat {
+				return names, err
+			}
+			return qualifiedBrowseIDs(ctx, conn, ipid, names)
 		},
 	)
+}
+
+func (c *dcomConn) changeBrowsePosition(
+	ctx context.Context,
+	conn dcerpc.Conn,
+	ipid *dcom.IPID,
+	parent string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	req := &iopcbrowse.ChangeBrowsePositionRequest{
+		This: orpcThis(), BrowseDirection: opcdabinding.BrowseDirectionTo, String: parent,
+	}
+	resp := &iopcbrowse.ChangeBrowsePositionResponse{}
+	if err := conn.Invoke(
+		ctx,
+		&opcOp{rpcMethod: req, req: req, resp: resp},
+		dcom.WithIPID(ipid),
+	); err != nil {
+		// The remote move may still execute after a subsequent absolute move.
+		c.browsePosition = browsePositionUnknown
+		return fmt.Errorf("ChangeBrowsePosition %q: %w: %w", parent, ErrBrowsePositionUnknown, err)
+	}
+	c.browsePosition = browseNeedsRootReset
+	if resp.Return != 0 {
+		return fmt.Errorf(
+			"browse parent %q: %w",
+			parent,
+			hresultError("ChangeBrowsePosition", "", resp.Return),
+		)
+	}
+	if parent == "" {
+		c.browsePosition = browseAtRoot
+	}
+	return nil
+}
+
+func qualifiedBrowseIDs(
+	ctx context.Context,
+	conn dcerpc.Conn,
+	ipid *dcom.IPID,
+	names []string,
+) ([]string, error) {
+	for i, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := validateItemID(name); err != nil {
+			return nil, fmt.Errorf("invalid child name from BrowseOPCItemIDs: %w", err)
+		}
+		req := &iopcbrowse.GetItemIDRequest{This: orpcThis(), ItemDataID: name}
+		resp := &iopcbrowse.GetItemIDResponse{}
+		if err := conn.Invoke(
+			ctx,
+			&opcOp{rpcMethod: req, req: req, resp: resp},
+			dcom.WithIPID(ipid),
+		); err != nil {
+			return nil, fmt.Errorf("GetItemID %q: %w", name, err)
+		}
+		if resp.Return != 0 {
+			return nil, fmt.Errorf(
+				"browse child %q: %w",
+				name,
+				hresultError("GetItemID", "", resp.Return),
+			)
+		}
+		if err := validateItemID(resp.ItemID); err != nil {
+			return nil, fmt.Errorf("GetItemID %q: %w", name, err)
+		}
+		names[i] = resp.ItemID
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
 func (c *dcomConn) queryOrganization(ctx context.Context) (NamespaceOrganization, error) {
@@ -269,7 +438,7 @@ func withBrowseInterface[T any](
 
 func (c *dcomConn) enumerateItemIDs(
 	ctx context.Context,
-	filter string,
+	query browseQuery,
 	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
 	browseConn dcerpc.Conn,
 	ipid *dcom.IPID,
@@ -277,8 +446,8 @@ func (c *dcomConn) enumerateItemIDs(
 ) (ids []string, retErr error) {
 	request := &iopcbrowse.BrowseOPCItemIDsRequest{
 		This:             orpcThis(),
-		BrowseFilterType: opcdabinding.BrowseTypeFlat,
-		FilterCriteria:   filter,
+		BrowseFilterType: query.kind,
+		FilterCriteria:   query.filter,
 	}
 	browse := &browseIDsResponse{}
 	if err := browseConn.Invoke(
