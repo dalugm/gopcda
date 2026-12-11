@@ -25,7 +25,7 @@ func TestWriteUnknownPreservesTransportCause(t *testing.T) {
 	wire.fail = io.EOF
 	result, err := c.write(context.Background(), 1, map[string]any{"A": float32(1)})
 	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(err, io.EOF) ||
-		!errors.Is(result["A"], ErrWriteOutcomeUnknown) {
+		!errors.Is(result["A"].Error, ErrWriteOutcomeUnknown) {
 		t.Fatalf("%v %v", err, result)
 	}
 	if wire.calls.Load() != 1 {
@@ -239,7 +239,7 @@ func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 2001 {
-		e := result[fmt.Sprintf("tag%04d", i)]
+		e := result[fmt.Sprintf("tag%04d", i)].Error
 		switch {
 		case i < 1000:
 			if e != nil {

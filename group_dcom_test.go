@@ -175,12 +175,19 @@ func TestBatchAddRejectsInvalidUTF8WithoutChangingItemIdentity(t *testing.T) {
 
 func TestBatchWritePartialAndNoRetry(t *testing.T) {
 	c, g, wire := testPersistent()
+	group := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
+	g.syncConn = &outcomeBatchConn{
+		batchConn: wire,
+		afterInvoke: func(op dcerpc.Operation, _ int32) error {
+			op.(*opcOp).resp.(*batchWriteResponse).errors[0] = int32(WriteClamped)
+			return nil
+		},
+	}
 	g.items["A"] = registeredItem{handle: 1, rights: 3}
 	g.items["B"] = registeredItem{handle: 2, rights: 3}
 	g.items["C"] = registeredItem{handle: 3, rights: 1}
-	result, err := c.write(
+	result, err := group.Write(
 		context.Background(),
-		1,
 		map[string]any{"B": float64(2), "A": float32(1), "C": float32(1), "missing": float32(1)},
 	)
 	if err != nil || result["A"] != nil || result["B"] == nil || result["C"] != nil ||
@@ -193,7 +200,7 @@ func TestBatchWritePartialAndNoRetry(t *testing.T) {
 	}
 	wire.fail = errors.New("transport timeout")
 	before := wire.calls.Load()
-	result, err = c.write(context.Background(), 1, map[string]any{"A": float32(1)})
+	result, err = group.Write(context.Background(), map[string]any{"A": float32(1)})
 	if !errors.Is(err, wire.fail) || result["A"] == nil || wire.calls.Load() != before+1 {
 		t.Fatal("lost failure or retried write")
 	}

@@ -34,7 +34,11 @@ func (c *objectCleanupConnection) readItem(ctx context.Context, id string) (*Rea
 	return c.readItemWithBind(ctx, id, c.bind)
 }
 
-func (c *objectCleanupConnection) writeItem(ctx context.Context, id string, v *oaut.Variant) error {
+func (c *objectCleanupConnection) writeItem(
+	ctx context.Context,
+	id string,
+	v *oaut.Variant,
+) (WriteStatus, error) {
 	return c.writeItemWithBind(ctx, id, v, c.bind)
 }
 
@@ -68,6 +72,7 @@ type objectCleanupState struct {
 	released          bool
 	removed           bool
 	writes            int
+	writeStatus       int32
 }
 
 type objectCleanupRPC struct {
@@ -163,6 +168,7 @@ func (c *objectCleanupRPC) Invoke(
 	case *writeOneResponse:
 		c.state.writes++
 		response.hasError = true
+		response.itemError = c.state.writeStatus
 	case *iopcserver.RemoveGroupResponse:
 		c.state.removed = true
 		if c.state.failure == "remove" {
@@ -345,9 +351,11 @@ func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {
 func TestCloseReportsFailedRemovalAfterAcknowledgedWrite(t *testing.T) {
 	server, state := newObjectCleanupServer(t, "remove")
 	server.ctx, server.cancel = context.WithCancel(t.Context())
-	err := server.WriteItem(t.Context(), "Pump.Value", float32(1))
-	if !errors.Is(err, ErrWriteAcknowledged) || !errors.Is(err, state.cleanupErr) {
-		t.Fatalf("write outcome = %v", err)
+	state.writeStatus = int32(WriteClamped)
+	status, err := server.WriteItemWithStatus(t.Context(), "Pump.Value", float32(1))
+	if status != WriteClamped || !errors.Is(err, ErrWriteAcknowledged) ||
+		!errors.Is(err, state.cleanupErr) {
+		t.Fatalf("write status=%#x error=%v", status, err)
 	}
 	for _, wantRemoval := range []bool{true, false} {
 		state.removed, state.released = false, false

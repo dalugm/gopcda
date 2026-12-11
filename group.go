@@ -134,25 +134,47 @@ func (g *Group) ReadItems(
 // earlier outcomes. errors.Is identifies ErrWriteNotAttempted for unsent items
 // and ErrWriteOutcomeUnknown for writes whose outcome could not be confirmed.
 // Writes are never automatically retried.
+// Use WriteWithResults to inspect the server's per-item success codes.
 func (g *Group) Write(ctx context.Context, values map[string]any) (map[string]error, error) {
+	results, err := g.WriteWithResults(ctx, values)
+	out := make(map[string]error, len(results))
+	for id, result := range results {
+		out[id] = result.Error
+	}
+	return out, err
+}
+
+// WriteWithResults performs the same write as Write and retains the per-item
+// success status, including WriteClamped. Completed batches keep their results
+// even if a later batch fails.
+func (g *Group) WriteWithResults(
+	ctx context.Context,
+	values map[string]any,
+) (map[string]ItemWriteResult, error) {
 	ctx, done := g.server.operationContext(ctx)
 	defer done()
 	if err := g.server.operationError(ctx); err != nil {
 		results := unattemptedWrites(values, err)
 		return results, fmt.Errorf("opcda: write to group %q: %w", g.name, err)
 	}
-	results, err := groupCall(ctx, g, false, func(c connection, id int) (map[string]error, error) {
-		out, err := c.write(ctx, id, values)
-		if reg := g.registration; reg != nil {
-			for id, outcome := range out {
-				if cause := reg.items[id]; cause != nil &&
-					errors.Is(outcome, ErrItemNotRegistered) {
-					out[id] = errors.Join(outcome, cause)
+	results, err := groupCall(
+		ctx,
+		g,
+		false,
+		func(c connection, id int) (map[string]ItemWriteResult, error) {
+			out, err := c.write(ctx, id, values)
+			if reg := g.registration; reg != nil {
+				for id, outcome := range out {
+					if cause := reg.items[id]; cause != nil &&
+						errors.Is(outcome.Error, ErrItemNotRegistered) {
+						outcome.Error = errors.Join(outcome.Error, cause)
+						out[id] = outcome
+					}
 				}
 			}
-		}
-		return out, err
-	})
+			return out, err
+		},
+	)
 	if err != nil {
 		if results == nil {
 			results = unattemptedWrites(values, err)

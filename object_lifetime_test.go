@@ -55,7 +55,8 @@ func TestObjectOperationsRejectClosedSessionAndReleaseAdmission(t *testing.T) {
 					_, err := c.readItem(ctx, "Item")
 					return err
 				case "write":
-					return c.writeItem(ctx, "Item", nil)
+					_, err := c.writeItem(ctx, "Item", nil)
+					return err
 				case "browse":
 					_, err := c.browseItemIDs(ctx, browseQuery{kind: binding.BrowseTypeFlat})
 					return err

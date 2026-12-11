@@ -23,7 +23,7 @@ type server interface {
 	BrowseLeaves(context.Context, string, string) ([]string, error)
 	ItemProperties(context.Context, string) ([]opcda.ItemProperty, error)
 	ReadItem(context.Context, string) (*opcda.ReadResult, error)
-	WriteItem(context.Context, string, any) error
+	WriteItemWithStatus(context.Context, string, any) (opcda.WriteStatus, error)
 	AddGroup(context.Context, string, time.Duration, float32) (commandGroup, error)
 	Close(context.Context) error
 }
@@ -181,7 +181,7 @@ func run(
 		if closeErr != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("close session: %w", closeErr))
 		}
-		if writeAcknowledged && retErr != nil {
+		if writeAcknowledged && retErr != nil && !errors.Is(retErr, opcda.ErrWriteAcknowledged) {
 			retErr = errors.Join(opcda.ErrWriteAcknowledged, retErr)
 		}
 	}()
@@ -214,20 +214,22 @@ func run(
 	case "browse":
 		return browse.run(ctx, srv, out, diagnostics)
 	case "write":
-		if err := srv.WriteItem(ctx, args[1], writeValue); err != nil {
-			return err
+		status, writeErr := srv.WriteItemWithStatus(ctx, args[1], writeValue)
+		if writeErr != nil && !errors.Is(writeErr, opcda.ErrWriteAcknowledged) {
+			return writeErr
 		}
 		writeAcknowledged = true
-		err := json.NewEncoder(out).Encode(struct {
+		outputErr := json.NewEncoder(out).Encode(struct {
 			ItemID       string `json:"itemId"`
 			Value        any    `json:"value"`
 			Type         string `json:"type"`
 			Acknowledged bool   `json:"acknowledged"`
-		}{args[1], writeValue, fmt.Sprintf("%T", writeValue), true})
-		if err != nil {
-			return fmt.Errorf("output write confirmation: %w", err)
+			Clamped      bool   `json:"clamped,omitempty"`
+		}{args[1], writeValue, fmt.Sprintf("%T", writeValue), true, status == opcda.WriteClamped})
+		if outputErr != nil {
+			outputErr = fmt.Errorf("output write confirmation: %w", outputErr)
 		}
-		return nil
+		return errors.Join(writeErr, outputErr)
 	case "read":
 		return runRead(ctx, srv, params, readSource, out)
 	}

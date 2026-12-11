@@ -255,6 +255,10 @@ ordering, DATE timezone semantics and CLI input formats.
   arrives, `ErrWriteOutcomeUnknown` means the write may have reached the
   device. For single-item writes, `ErrWriteAcknowledged` means the server
   confirmed the write before a later cleanup or CLI output error.
+- To detect output clamping, use `Server.WriteItemWithStatus` or
+  `Group.WriteWithResults`. A successful item with status `WriteClamped`
+  was accepted with a limited output value. The CLI includes `"clamped": true`
+  in its acknowledgement when the server reports this status.
 - Calls within a group are serialized, without a FIFO guarantee. The
   caller owns scheduling, logging, secret storage and the choice of reconnection policy.
 - Always close sessions; `Close(ctx)` reports cleanup failures.  If

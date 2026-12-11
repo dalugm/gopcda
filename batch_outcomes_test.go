@@ -157,7 +157,8 @@ func TestBatchWritePreflightReturnsNotAttempted(t *testing.T) {
 				t.Fatalf("got %d results, want %d", len(result), len(values))
 			}
 			for id := range values {
-				if !errors.Is(result[id], ErrWriteNotAttempted) || !errors.Is(result[id], cause) {
+				if !errors.Is(result[id].Error, ErrWriteNotAttempted) ||
+					!errors.Is(result[id].Error, cause) {
 					t.Fatalf(
 						"%s error = %v, want not attempted and cause %v",
 						id,
@@ -195,15 +196,16 @@ func TestBatchWriteLocalFailuresAreNotAttempted(t *testing.T) {
 		"unsupported":    "unsupported write type",
 		"invalid string": "valid UTF-8",
 	} {
-		if !errors.Is(result[id], ErrWriteNotAttempted) ||
-			!strings.Contains(result[id].Error(), cause) {
+		itemErr := result[id].Error
+		if !errors.Is(itemErr, ErrWriteNotAttempted) ||
+			!strings.Contains(itemErr.Error(), cause) {
 			t.Errorf("%s error = %v, want not attempted and cause %q", id, result[id], cause)
 		}
 	}
-	if !errors.Is(result["missing"], ErrItemNotRegistered) {
+	if !errors.Is(result["missing"].Error, ErrItemNotRegistered) {
 		t.Errorf("lost registration cause: %v", result["missing"])
 	}
-	if len(result) != 5 || result["valid"] != nil {
+	if len(result) != 5 || result["valid"].Error != nil {
 		t.Fatalf("unexpected write outcomes: %v", result)
 	}
 	if wire.calls.Load() != 1 || len(wire.lastWrite) != 1 || wire.lastWrite[0] != 5 {
@@ -251,7 +253,8 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 			}
 			before := wire.calls.Load()
 			result, err := c.write(t.Context(), 1, map[string]any{"A": float32(1)})
-			itemErr, ok := result["A"]
+			item, ok := result["A"]
+			itemErr := item.Error
 			if !ok || len(result) != 1 {
 				t.Fatalf("missing write outcome: %v", result)
 			}
@@ -315,11 +318,13 @@ func TestBatchReadGroupUsesCurrentRegistrationOrder(t *testing.T) {
 
 func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
 	c, g, wire := testPersistent()
+	group := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	g.syncConn = &outcomeBatchConn{
 		batchConn: wire,
-		afterInvoke: func(dcerpc.Operation, int32) error {
+		afterInvoke: func(op dcerpc.Operation, _ int32) error {
+			op.(*opcOp).resp.(*batchWriteResponse).errors[0] = int32(WriteClamped)
 			cancel()
 			return nil
 		},
@@ -330,7 +335,7 @@ func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
 		g.items[id] = registeredItem{handle: uint32(i + 1)}
 		values[id] = int32(1)
 	}
-	results, err := c.write(ctx, 1, values)
+	results, err := group.WriteWithResults(ctx, values)
 	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrWriteOutcomeUnknown) ||
 		wire.calls.Load() != 1 ||
 		len(results) != len(values) {
@@ -340,17 +345,22 @@ func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
 	for id, result := range results {
 		switch id {
 		case last:
-			if !errors.Is(result, ErrWriteNotAttempted) || !errors.Is(result, context.Canceled) ||
-				errors.Is(result, ErrWriteOutcomeUnknown) {
+			if !errors.Is(result.Error, ErrWriteNotAttempted) ||
+				!errors.Is(result.Error, context.Canceled) ||
+				errors.Is(result.Error, ErrWriteOutcomeUnknown) {
 				t.Fatalf("%s: %v", id, result)
 			}
+		case "item0000":
+			if result.Error != nil || result.Status != WriteClamped {
+				t.Fatalf("lost clamped acknowledgement: %+v", result)
+			}
 		case "item0001":
-			hr, ok := errors.AsType[*HRESULTError](result)
+			hr, ok := errors.AsType[*HRESULTError](result.Error)
 			if !ok || hr.Code != 0xc0040006 {
 				t.Fatalf("lost server rejection: %v", result)
 			}
 		default:
-			if result != nil {
+			if result.Error != nil || result.Status != WriteOK {
 				t.Fatalf("acknowledged item %s: %v", id, result)
 			}
 		}

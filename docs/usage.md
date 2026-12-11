@@ -191,6 +191,13 @@ For occasional single-item writes, use `server.WriteItem(ctx, itemID, value)`.
 Single-item validation and setup failures also wrap `ErrWriteNotAttempted`.
 Neither method performs automatic readback or restores the previous value.
 
+Use `WriteItemWithStatus` when the distinction between `WriteOK` and
+`WriteClamped` matters. Both acknowledge the write. The returned status also
+remains valid if a subsequent cleanup failure matches `ErrWriteAcknowledged`.
+For a batch, `group.WriteWithResults(ctx, values)` returns one `ItemWriteResult`
+per ItemID. Check each result's `Error` before inspecting its `Status`, including
+when a later batch fails.
+
 ## Errors and data quality
 
 Use `errors.Is` and `errors.As` instead of matching error text:
@@ -222,7 +229,7 @@ context error and local connection teardown continues after in-flight operations
 Remote cleanup may be incomplete. Later `Close` calls return the original result
 without restarting cleanup or replaying remote reference releases.
 
-`Item.Error` and `ReadResult.Error` are per-item errors. These error fields are
+`Item.Error`, `ReadResult.Error` and `ItemWriteResult.Error` are per-item errors. These fields are
 excluded from JSON; applications should explicitly encode the error details they
 need. Successful RPC calls can still return Bad or Uncertain quality. Preserve
 quality codes and server-provided timestamps rather than treating every returned
@@ -429,6 +436,11 @@ string, date (RFC3339), currency, decimal, error (decimal or hex code),
 int/uint (explicit 32-bit VT_INT/VT_UINT), empty (`""`) and null (`null`).
 Currency/decimal inputs use plain base-10 notation without exponents. Array and
 BYREF writes are available through the Go API, not through CLI text parsing.
+
+When the server reports `OPC_S_CLAMP`, the `write` confirmation includes
+`"acknowledged": true` and `"clamped": true`. The `value` field is the requested
+value. Clamping alone yields exit status zero. A cleanup or output failure
+still yields a nonzero exit status.
 
 `read ITEM_ID` preserves the original quality WORD and explains its class and
 standard sub-status, for example:

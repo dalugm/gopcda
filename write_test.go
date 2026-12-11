@@ -123,7 +123,7 @@ func (c *writeConn) Invoke(
 	binary.LittleEndian.PutUint32(b[8:], 0x20000)
 	binary.LittleEndian.PutUint32(b[12:], 1)
 	binary.LittleEndian.PutUint32(b[16:], uint32(c.itemError))
-	if c.itemError < 0 {
+	if c.itemError != 0 {
 		binary.LittleEndian.PutUint32(b[20:], 1)
 	}
 	return ndr.Unmarshal(b, op.(*opcOp).resp)
@@ -138,6 +138,7 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 	}{
 		{name: "accepted despite hint", rights: 1},
 		{name: "accepted with writable hint", rights: 3},
+		{name: "clamped by server", rights: 3, itemError: 0x0004000e},
 		{name: "server rejects bad rights", rights: 1, itemError: -1073479674},
 		{name: "transport failure", rights: 1, transport: io.ErrUnexpectedEOF},
 	} {
@@ -147,7 +148,7 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = writeSingleValue(
+			status, err := writeSingleValue(
 				t.Context(),
 				conn,
 				&dcom.IPID{},
@@ -166,8 +167,8 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 					hr.ItemID != "A" {
 					t.Errorf("lost server bad-rights HRESULT: %v", err)
 				}
-			case err != nil:
-				t.Errorf("server-accepted write failed: %v", err)
+			case err != nil || status != WriteStatus(test.itemError):
+				t.Errorf("server-accepted write: status=%#x error=%v", status, err)
 			}
 			if errors.Is(err, ErrWriteNotAttempted) {
 				t.Errorf("explicit write was classified as not attempted: %v", err)
@@ -209,7 +210,7 @@ func TestSingleWriteCanceledBeforeDispatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	conn := &writeConn{}
-	err := writeSingleValue(ctx, conn, &dcom.IPID{}, "A", &addOneResponse{}, nil)
+	_, err := writeSingleValue(ctx, conn, &dcom.IPID{}, "A", &addOneResponse{}, nil)
 	if conn.calls != 0 || !errors.Is(err, context.Canceled) ||
 		!errors.Is(err, ErrWriteNotAttempted) ||
 		errors.Is(err, ErrWriteOutcomeUnknown) {

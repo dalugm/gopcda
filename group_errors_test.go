@@ -36,9 +36,17 @@ func (c *groupErrorConn) read(context.Context, int, []string, bool) ([]ReadResul
 	return c.reads, c.err
 }
 
-func (c *groupErrorConn) write(context.Context, int, map[string]any) (map[string]error, error) {
+func (c *groupErrorConn) write(
+	context.Context,
+	int,
+	map[string]any,
+) (map[string]ItemWriteResult, error) {
 	c.calls++
-	return c.outcomes, c.err
+	results := make(map[string]ItemWriteResult, len(c.outcomes))
+	for id, err := range c.outcomes {
+		results[id] = ItemWriteResult{Error: err}
+	}
+	return results, c.err
 }
 
 func (c *groupErrorConn) removeItems(context.Context, int, []string) (map[string]error, error) {

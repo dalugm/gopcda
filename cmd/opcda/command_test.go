@@ -14,16 +14,17 @@ import (
 )
 
 type fakeServer struct {
-	browses  int
-	written  any
-	writes   int
-	closed   bool
-	id       string
-	filter   string
-	mode     string
-	parent   string
-	err      error
-	closeErr error
+	browses     int
+	written     any
+	writes      int
+	writeStatus opcda.WriteStatus
+	closed      bool
+	id          string
+	filter      string
+	mode        string
+	parent      string
+	err         error
+	closeErr    error
 }
 
 func (f *fakeServer) GetServerStatus(context.Context) (*opcda.ServerStatus, error) {
@@ -211,11 +212,43 @@ func TestReadFailureClosesAndPrintsNoResult(t *testing.T) {
 	}
 }
 
-func (f *fakeServer) WriteItem(_ context.Context, id string, value any) error {
+func (f *fakeServer) WriteItemWithStatus(
+	_ context.Context,
+	id string,
+	value any,
+) (opcda.WriteStatus, error) {
 	f.id = id
 	f.written = value
 	f.writes++
-	return f.err
+	return f.writeStatus, f.err
+}
+
+func TestClampedWriteConfirmation(t *testing.T) {
+	cleanupErr := errors.New("temporary group cleanup failed")
+	for _, writeErr := range []error{nil, errors.Join(opcda.ErrWriteAcknowledged, cleanupErr)} {
+		srv := &fakeServer{writeStatus: opcda.WriteClamped, err: writeErr}
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"write", "A", "12.5"}, func(k string) string {
+			return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+		}, &out, io.Discard, func(context.Context, opcda.ServerConfig) (server, error) { return srv, nil }, nil)
+		var row struct {
+			Value                 float64
+			Acknowledged, Clamped bool
+		}
+		if outputErr := json.Unmarshal(out.Bytes(), &row); outputErr != nil {
+			t.Fatal(outputErr)
+		}
+		if !errors.Is(err, writeErr) || !row.Acknowledged || !row.Clamped || row.Value != 12.5 ||
+			srv.writes != 1 || !srv.closed {
+			t.Fatalf(
+				"write confirmation=%+v error=%v writes=%d closed=%t",
+				row,
+				err,
+				srv.writes,
+				srv.closed,
+			)
+		}
+	}
 }
 
 func TestFloatWriteCommand(t *testing.T) {

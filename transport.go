@@ -9,7 +9,7 @@ import (
 // connection is the internal transport used by Server and Group.
 type connection interface {
 	closeContext(ctx context.Context) error
-	writeItem(ctx context.Context, id string, value *oaut.Variant) error
+	writeItem(ctx context.Context, id string, value *oaut.Variant) (WriteStatus, error)
 	readItem(ctx context.Context, id string) (*ReadResult, error)
 	queryOrganization(ctx context.Context) (NamespaceOrganization, error)
 	browseItemIDs(ctx context.Context, query browseQuery) ([]string, error)
@@ -19,7 +19,11 @@ type connection interface {
 	removeItems(ctx context.Context, groupID int, itemIDs []string) (map[string]error, error)
 	readGroup(ctx context.Context, groupID int, cache bool) ([]ReadResult, error)
 	read(ctx context.Context, groupID int, itemIDs []string, cache bool) ([]ReadResult, error)
-	write(ctx context.Context, groupID int, values map[string]any) (map[string]error, error)
+	write(
+		ctx context.Context,
+		groupID int,
+		values map[string]any,
+	) (map[string]ItemWriteResult, error)
 	setGroupActive(
 		ctx context.Context,
 		groupID int,
