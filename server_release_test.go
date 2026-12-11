@@ -12,6 +12,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	"github.com/oiweiwei/go-msrpc/ndr"
+	iopcserver "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 )
 
 type serverReleaseConn struct {
@@ -108,7 +109,9 @@ func testServerReleaseConn() (*dcomConn, *serverReleaseConn) {
 
 func TestServerCloseReleasesActivatedReference(t *testing.T) {
 	c, wire := testServerReleaseConn()
-	c.pendingRemovals = map[int]bool{7: true}
+	c.pendingRemovals = map[int]*iopcserver.RemoveGroupRequest{
+		7: {This: orpcThis(), ServerGroup: 7},
+	}
 	s, err := connect(
 		context.Background(),
 		ServerConfig{},

@@ -247,18 +247,7 @@ func (c *dcomConn) disposeGroup(ctx context.Context, g *persistentGroup, created
 		errs = append(errs, err)
 	}
 	if created {
-		err := c.removeRemoteGroup(ctx, g.handle)
-		c.groupsMu.Lock()
-		if err != nil {
-			if c.pendingRemovals == nil {
-				c.pendingRemovals = map[int]bool{}
-			}
-			c.pendingRemovals[g.handle] = true
-		} else {
-			delete(c.pendingRemovals, g.handle)
-		}
-		c.groupsMu.Unlock()
-		errs = append(errs, err)
+		errs = append(errs, c.removeRemoteGroup(ctx, g.handle))
 	}
 	if g.pinged {
 		errs = append(errs, c.releaseRetiredObject(ctx, g.oid))
@@ -327,17 +316,42 @@ func (c *dcomConn) setGroupActive(
 	return nil
 }
 
-// Retry only RemoveGroup: replaying RemoteRelease could decrement references twice.
 func (c *dcomConn) removeRemoteGroup(ctx context.Context, handle int) error {
-	r := &hresultResponse{}
-	err := c.invokeServer(
-		ctx,
-		&serverbinding.RemoveGroupRequest{},
-		&removeReadGroupRequest{handle: uint32(handle)},
-		r,
-	)
-	if err == nil && r.hresult != 0 {
-		err = hresultError("RemoveGroup", "", r.hresult)
+	req := &serverbinding.RemoveGroupRequest{This: orpcThis(), ServerGroup: uint32(handle)}
+	// Close retries unconfirmed removals. The server may reuse a handle before
+	// the first reply arrives, so only the latest request can clear its entry.
+	c.groupsMu.Lock()
+	if c.pendingRemovals == nil {
+		c.pendingRemovals = make(map[int]*serverbinding.RemoveGroupRequest)
 	}
-	return err
+	c.pendingRemovals[handle] = req
+	c.groupsMu.Unlock()
+
+	if err := c.invokeRemoveGroup(ctx, req); err != nil {
+		return err
+	}
+	c.groupsMu.Lock()
+	if c.pendingRemovals[handle] == req {
+		delete(c.pendingRemovals, handle)
+	}
+	c.groupsMu.Unlock()
+	return nil
+}
+
+// OPC_S_INUSE confirms logical deletion. The server finishes removal
+// when the remaining interface references are released.
+const opcSInUse int32 = 0x0004000f
+
+func (c *dcomConn) invokeRemoveGroup(
+	ctx context.Context,
+	req *serverbinding.RemoveGroupRequest,
+) error {
+	r := &serverbinding.RemoveGroupResponse{}
+	if err := c.invokeServer(ctx, req, req, r); err != nil {
+		return err
+	}
+	if r.Return != 0 && r.Return != opcSInUse {
+		return hresultError("RemoveGroup", "", r.Return)
+	}
+	return nil
 }

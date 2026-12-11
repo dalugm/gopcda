@@ -65,21 +65,15 @@ func (c *dcomConn) closeResources(ctx context.Context) error {
 	c.groupsMu.Lock()
 	groups := c.groups
 	c.groups = nil
-	activeHandles := make(map[int]bool, len(groups))
+	pending := c.pendingRemovals
 	for _, g := range groups {
-		activeHandles[g.handle] = true
-	}
-	pending := make([]int, 0, len(c.pendingRemovals))
-	for h := range c.pendingRemovals {
 		// A completed removal may have lost its response and its handle may
 		// already belong to a new group. Its disposal below owns that handle.
-		if !activeHandles[h] {
-			pending = append(pending, h)
-		}
+		delete(pending, g.handle)
 	}
 	c.groupsMu.Unlock()
-	for _, h := range pending {
-		errs = append(errs, c.removeRemoteGroup(ctx, h))
+	for _, req := range pending {
+		errs = append(errs, c.invokeRemoveGroup(ctx, req))
 	}
 	for _, g := range groups {
 		// Calls admitted before Close may still own the gate. Teardown must wait
@@ -89,6 +83,10 @@ func (c *dcomConn) closeResources(ctx context.Context) error {
 		errs = append(errs, c.disposeGroup(ctx, g, true))
 		g.release()
 	}
+	// All removals have finished. Close reports any final failures to the caller.
+	c.groupsMu.Lock()
+	c.pendingRemovals = nil
+	c.groupsMu.Unlock()
 	errs = append(errs, c.releaseServerReference(ctx))
 	errs = append(errs, c.stopKeepalive(ctx))
 	if c.serverConn != nil {

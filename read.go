@@ -114,16 +114,7 @@ func (c *dcomConn) withSingleItem(
 		if releaseErr != nil {
 			releaseErr = fmt.Errorf("release item interfaces: %w", releaseErr)
 		}
-		removed := &hresultResponse{}
-		removeErr := c.invokeServer(
-			cleanup,
-			&serverbinding.RemoveGroupRequest{},
-			&removeReadGroupRequest{handle: uint32(group.ServerHandle)},
-			removed,
-		)
-		if removeErr == nil && removed.hresult != 0 {
-			removeErr = hresultError("RemoveGroup", "", removed.hresult)
-		}
+		removeErr := c.removeRemoteGroup(cleanup, int(group.ServerHandle))
 		if removeErr != nil {
 			removeErr = fmt.Errorf("remove temporary item group: %w", removeErr)
 		}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
@@ -44,12 +45,21 @@ func (s *Server) WriteItem(ctx context.Context, id string, value any) error {
 }
 
 func (c *dcomConn) writeItem(ctx context.Context, id string, v *oaut.Variant) error {
+	return c.writeItemWithBind(ctx, id, v, c.bindObjectInterface)
+}
+
+func (c *dcomConn) writeItemWithBind(
+	ctx context.Context,
+	id string,
+	v *oaut.Variant,
+	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+) error {
 	setupComplete := false
 	acknowledged := false
 	err := c.withSingleItem(
 		ctx,
 		id,
-		c.bindObjectInterface,
+		bind,
 		func(conn dcerpc.Conn, ipid *dcom.IPID, item *addOneResponse) error {
 			setupComplete = true
 			if err := writeSingleValue(ctx, conn, ipid, item, v); err != nil {

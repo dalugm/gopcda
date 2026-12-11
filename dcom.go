@@ -32,7 +32,7 @@ type dcomConn struct {
 	browsePosition  browsePosition // guarded by browseGate
 	groupsMu        sync.Mutex
 	groupOps        sync.WaitGroup
-	pendingRemovals map[int]bool
+	pendingRemovals map[int]*iopcserver.RemoveGroupRequest
 	nextGroupID     int
 	groups          map[int]*persistentGroup
 	closed          bool

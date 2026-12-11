@@ -16,6 +16,10 @@
   `ServerConfig.Domain`.
 - Added validation of the object exporter and IPID before using or releasing queried
   interfaces, including partially successful group setup.
+- Session teardown retries unconfirmed temporary group removals after single-item
+  reads and writes. An acknowledged write is sent only once.
+- Group cleanup accepts `OPC_S_INUSE` as confirmation that the server has
+  marked the group for deletion and skips a second removal during teardown.
 
 ## v0.4.0 (2026-12-11)
 

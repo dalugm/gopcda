@@ -20,6 +20,7 @@ import (
 	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 	browse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
+	iopcserver "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 )
 
 // Inject only interface binding; exercise the real operation and deferred cleanup.
@@ -30,6 +31,10 @@ type objectCleanupConnection struct {
 
 func (c *objectCleanupConnection) readItem(ctx context.Context, id string) (*ReadResult, error) {
 	return c.readItemWithBind(ctx, id, c.bind)
+}
+
+func (c *objectCleanupConnection) writeItem(ctx context.Context, id string, v *oaut.Variant) error {
+	return c.writeItemWithBind(ctx, id, v, c.bind)
 }
 
 func (c *objectCleanupConnection) browseItemIDs(
@@ -60,6 +65,7 @@ type objectCleanupState struct {
 	closed            map[string]bool
 	released          bool
 	removed           bool
+	writes            int
 }
 
 type objectCleanupRPC struct {
@@ -145,7 +151,10 @@ func (c *objectCleanupRPC) Invoke(
 		binary.LittleEndian.PutUint64(wire[20:], 116444736010000000)
 		binary.LittleEndian.PutUint16(wire[28:], 0x18)
 		return ndr.Unmarshal(wire, response)
-	case *hresultResponse:
+	case *writeOneResponse:
+		c.state.writes++
+		response.hasError = true
+	case *iopcserver.RemoveGroupResponse:
 		c.state.removed = true
 		if c.state.failure == "remove" {
 			return c.state.cleanupErr
@@ -295,6 +304,7 @@ func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {
 	for _, failure := range []string{"release", "remove", "item close", "sync close", "remote close"} {
 		t.Run(failure, func(t *testing.T) {
 			server, state := newObjectCleanupServer(t, failure)
+			server.ctx, server.cancel = context.WithCancel(t.Context())
 			result, err := server.ReadItem(t.Context(), "Pump.Value")
 			if !errors.Is(err, state.cleanupErr) {
 				t.Fatalf("lost cleanup error: %v", err)
@@ -307,7 +317,42 @@ func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {
 				!state.closed["item"] || !state.closed["sync"] {
 				t.Fatalf("incomplete cleanup: %+v", state)
 			}
+			state.failure = ""
+			state.removed, state.released = false, false
+			if err := server.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if state.removed != (failure == "remove") || state.released {
+				t.Fatalf(
+					"unexpected cleanup retry: removed=%t released=%t",
+					state.removed,
+					state.released,
+				)
+			}
 		})
+	}
+}
+
+func TestCloseReportsFailedRemovalAfterAcknowledgedWrite(t *testing.T) {
+	server, state := newObjectCleanupServer(t, "remove")
+	server.ctx, server.cancel = context.WithCancel(t.Context())
+	err := server.WriteItem(t.Context(), "Pump.Value", float32(1))
+	if !errors.Is(err, ErrWriteAcknowledged) || !errors.Is(err, state.cleanupErr) {
+		t.Fatalf("write outcome = %v", err)
+	}
+	for _, wantRemoval := range []bool{true, false} {
+		state.removed, state.released = false, false
+		if err := server.Close(t.Context()); !errors.Is(err, state.cleanupErr) {
+			t.Fatalf("close error = %v, want %v", err, state.cleanupErr)
+		}
+		if state.removed != wantRemoval || state.released || state.writes != 1 {
+			t.Fatalf(
+				"removed=%t released=%t writes=%d",
+				state.removed,
+				state.released,
+				state.writes,
+			)
+		}
 	}
 }
 

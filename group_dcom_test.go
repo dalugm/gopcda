@@ -261,7 +261,7 @@ func TestFailedRemovalRetainedForClose(t *testing.T) {
 	if removed, err := c.removeGroup(context.Background(), 1); !removed || err == nil {
 		t.Fatal("expected retired handle with a remote cleanup failure")
 	}
-	if !c.pendingRemovals[g.handle] {
+	if c.pendingRemovals[g.handle] == nil {
 		t.Fatal("lost pending server removal")
 	}
 	wire.fail = nil

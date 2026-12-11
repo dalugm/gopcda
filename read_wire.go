@@ -6,7 +6,6 @@ import (
 
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
-	serverbinding "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 )
 
 type addOneRequest struct{ id string }
@@ -114,24 +113,4 @@ func (r *readOneResponse) result(id string) (*ReadResult, error) {
 		Quality:           int16(r.quality),
 		SourceTimestampMs: int64(ticks/10000) - 11644473600000,
 	}, nil
-}
-
-type removeReadGroupRequest struct{ handle uint32 }
-
-func (r *removeReadGroupRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	return (&serverbinding.RemoveGroupRequest{This: orpcThis(), ServerGroup: r.handle}).MarshalNDR(
-		ctx,
-		w,
-	)
-}
-
-type hresultResponse struct{ hresult int32 }
-
-func (r *hresultResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
-	response := &serverbinding.RemoveGroupResponse{}
-	if err := response.UnmarshalNDR(ctx, w); err != nil {
-		return err
-	}
-	r.hresult = response.Return
-	return nil
 }

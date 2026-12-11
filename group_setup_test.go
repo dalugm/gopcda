@@ -14,6 +14,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	"github.com/oiweiwei/go-msrpc/ndr"
+	iopcserver "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 )
 
 type groupSetupConn struct {
@@ -53,7 +54,7 @@ func (c *groupSetupConn) Invoke(
 		switch r := local.resp.(type) {
 		case *addGroupResp:
 			*r = addGroupResp{ServerHandle: 3, RevisedRate: 500, GroupIface: c.groupReference}
-		case *hresultResponse:
+		case *iopcserver.RemoveGroupResponse:
 			c.removed++
 		default:
 			return errors.New("unexpected group setup operation")

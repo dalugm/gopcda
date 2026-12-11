@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	iopcserver "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 )
 
 type groupRemovalRecorder struct {
@@ -22,8 +23,8 @@ func (c *groupRemovalRecorder) Invoke(
 	op dcerpc.Operation,
 	opts ...dcerpc.CallOption,
 ) error {
-	if req, ok := op.(*opcOp).req.(*removeReadGroupRequest); ok {
-		c.handles = append(c.handles, req.handle)
+	if req, ok := op.(*opcOp).req.(*iopcserver.RemoveGroupRequest); ok {
+		c.handles = append(c.handles, req.ServerGroup)
 		if c.fail {
 			return io.ErrUnexpectedEOF
 		}
@@ -126,5 +127,74 @@ func TestCloseDoesNotReplayStaleRemovalAgainstReusedServerHandle(t *testing.T) {
 			serverWire.handles,
 			c.pendingRemovals,
 		)
+	}
+}
+
+func TestGroupMarkedForDeletionIsNotRemovedAgain(t *testing.T) {
+	wire := &outcomeBatchConn{
+		batchConn: &batchConn{},
+		afterInvoke: func(op dcerpc.Operation, _ int32) error {
+			op.(*opcOp).resp.(*iopcserver.RemoveGroupResponse).Return = opcSInUse
+			return nil
+		},
+	}
+	c := &dcomConn{serverConn: wire}
+	s := &Server{ctx: t.Context(), conn: c}
+	group, _ := registerTestGroup(t, s, 73)
+	if err := group.Remove(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.closeContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := wire.calls.Load(); got != 1 {
+		t.Fatalf("RemoveGroup calls = %d, want 1", got)
+	}
+}
+
+func TestLateRemovalReplyForReusedHandle(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		old, new error
+		wantRPCs int32
+	}{
+		{"old failure, new success", io.ErrUnexpectedEOF, nil, 2},
+		{"old success, new failure", nil, io.ErrUnexpectedEOF, 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			entered, resume := make(chan struct{}), make(chan struct{})
+			wire := &outcomeBatchConn{
+				batchConn: &batchConn{},
+				afterInvoke: func(_ dcerpc.Operation, call int32) error {
+					switch call {
+					case 1:
+						close(entered)
+						<-resume
+						return tt.old
+					case 2:
+						return tt.new
+					default:
+						return nil
+					}
+				},
+			}
+			c := &dcomConn{serverConn: wire}
+			done := make(chan error, 1)
+			go func() { done <- c.removeRemoteGroup(t.Context(), 73) }()
+			<-entered
+			err := c.removeRemoteGroup(t.Context(), 73)
+			close(resume)
+			if oldErr := <-done; !errors.Is(oldErr, tt.old) || !errors.Is(err, tt.new) {
+				t.Fatalf("old removal = %v, new removal = %v", oldErr, err)
+			}
+			if err := c.closeContext(t.Context()); err != nil || wire.calls.Load() != tt.wantRPCs {
+				t.Fatalf(
+					"close = %v, removal calls = %d, want %d",
+					err,
+					wire.calls.Load(),
+					tt.wantRPCs,
+				)
+			}
+		})
 	}
 }
