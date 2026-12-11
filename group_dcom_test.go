@@ -11,6 +11,9 @@ import (
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
+	"github.com/oiweiwei/go-msrpc/msrpc/dtyp"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
+	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 type batchConn struct {
@@ -38,12 +41,16 @@ func (c *batchConn) Invoke(
 	call := op.(*opcOp)
 	switch r := call.resp.(type) {
 	case *batchReadResponse:
-		req := call.req.(*batchReadRequest)
-		r.errors = make([]int32, len(req.handles))
-		r.states = make([]readOneResponse, len(req.handles))
-		for i, h := range req.handles {
+		req := call.req.(*syncio.ReadRequest)
+		r.errors = make([]int32, len(req.Server))
+		r.states = make([]*binding.ItemState, len(req.Server))
+		for i, h := range req.Server {
 			v, _ := writeVariant(float32(h))
-			r.states[i] = readOneResponse{variant: v, quality: 0xc0}
+			r.states[i] = &binding.ItemState{
+				DataValue: v,
+				Quality:   0xc0,
+				Timestamp: &dtyp.Filetime{},
+			}
 		}
 	case *batchWriteResponse:
 		req := call.req.(*batchWriteRequest)
@@ -55,10 +62,10 @@ func (c *batchConn) Invoke(
 		}
 	case *batchAddResponse:
 		req := call.req.(*batchAddRequest)
-		r.items = make([]addOneResponse, len(req.ids))
+		r.items = make([]*binding.ItemResult, len(req.ids))
 		r.errors = make([]int32, len(req.ids))
 		for i, id := range req.ids {
-			r.items[i] = addOneResponse{handle: req.clients[i], rights: 3}
+			r.items[i] = &binding.ItemResult{Server: req.clients[i], AccessRights: 3}
 			if id == "missing" {
 				r.errors[i] = -1
 				r.hresult = sFalse

@@ -28,7 +28,7 @@ func (c *activeStateConn) Invoke(
 		return err
 	}
 	// The update-rate output is not relevant when no rate was requested.
-	op.(*opcOp).resp.(*groupStateResponse).rate = 0
+	op.(*opcOp).resp.(*statemgt.SetStateResponse).RevisedUpdateRate = 750
 	return nil
 }
 

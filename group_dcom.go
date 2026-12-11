@@ -156,28 +156,21 @@ func (c *dcomConn) openPersistentGroup(
 	if err != nil {
 		return g, err
 	}
-	response := &addGroupResp{}
-	if err := c.invokeServer(
-		ctx,
-		&serverbinding.AddGroupRequest{},
-		&addGroupReq{
-			Name:            name,
-			Active:          1,
-			ReqUpdateRate:   uint32(rate),
-			PercentDeadband: &deadband,
-			RIID:            iopcItemMgtIID,
-		},
-		response,
-	); err != nil {
+	req := persistentGroupRequest(name, uint32(rate), deadband)
+	response := &serverbinding.AddGroupResponse{}
+	if err := c.invokeServer(ctx, req, response); err != nil {
 		return g, err
 	}
 	if response.Return < 0 {
 		return g, hresultError("AddGroup", "", response.Return)
 	}
 	created = true
-	g.handle = int(response.ServerHandle)
-	g.rate = response.RevisedRate
-	ref, err := decodeStandardReference(response.GroupIface, iopcItemMgtIID.GUID().UUID())
+	g.handle = int(response.ServerGroup)
+	g.rate = response.RevisedUpdateRate
+	ref, err := decodeStandardReference(
+		response.Unknown.InterfacePointer(),
+		iopcItemMgtIID.GUID().UUID(),
+	)
 	if err != nil {
 		return g, err
 	}
@@ -286,20 +279,17 @@ func (c *dcomConn) setGroupActive(
 		return err
 	}
 	defer g.release()
-	r := &groupStateResponse{}
+	r := &statemgt.SetStateResponse{}
 	if err := invokePersistent(
 		ctx,
-		g.stateConn, g.stateIPID,
-		&opcOp{
-			rpcMethod: &statemgt.SetStateRequest{},
-			req:       &groupStateRequest{active: active},
-			resp:      r,
-		},
+		g.stateConn,
+		g.stateIPID,
+		newOPCOp(setStateRequest(active), r),
 	); err != nil {
 		return err
 	}
-	if r.hresult < 0 {
-		return hresultError("SetState", "", r.hresult)
+	if r.Return < 0 {
+		return hresultError("SetState", "", r.Return)
 	}
 	return nil
 }
@@ -335,7 +325,7 @@ func (c *dcomConn) invokeRemoveGroup(
 	req *serverbinding.RemoveGroupRequest,
 ) error {
 	r := &serverbinding.RemoveGroupResponse{}
-	if err := c.invokeServer(ctx, req, req, r); err != nil {
+	if err := c.invokeServer(ctx, req, r); err != nil {
 		return err
 	}
 	if r.Return != 0 && r.Return != opcSInUse {

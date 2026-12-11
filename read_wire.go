@@ -1,116 +1,60 @@
 package opcda
 
 import (
-	"context"
 	"errors"
 
-	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
-	"github.com/oiweiwei/go-msrpc/ndr"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 )
 
-type addOneRequest struct{ id string }
-
-func (r *addOneRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	return (&batchAddRequest{ids: []string{r.id}, clients: []uint32{1}}).MarshalNDR(ctx, w)
+func addOneRequest(id string) *batchAddRequest {
+	return &batchAddRequest{ids: []string{id}, clients: []uint32{1}}
 }
 
-type addOneResponse struct {
-	handle              uint32
-	canonical           uint16
-	rights              uint32
-	itemError, hresult  int32
-	hasResult, hasError bool
-}
-
-func (r *addOneResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
-	*r = addOneResponse{}
-	response := &batchAddResponse{count: 1}
-	if err := response.UnmarshalNDR(ctx, w); err != nil {
-		return err
-	}
-	if len(response.items) == 1 {
-		*r = response.items[0]
-		r.hasResult = true
-	}
-	if len(response.errors) == 1 {
-		r.itemError = response.errors[0]
-		r.hasError = true
-	}
-	r.hresult = response.hresult
-	return nil
-}
-
-func (r *addOneResponse) check(id string) error {
+func (r *batchAddResponse) singleResult(id string) (*binding.ItemResult, error) {
 	if r.hresult < 0 {
-		return hresultError("AddItems", "", r.hresult)
+		return nil, hresultError("AddItems", "", r.hresult)
 	}
-	if !r.hasError {
-		return errors.New("AddItems: missing item HRESULT")
+	if len(r.errors) != 1 {
+		return nil, errors.New("AddItems: missing item HRESULT")
 	}
-	if r.itemError < 0 {
-		return hresultError("AddItems", id, r.itemError)
+	if r.errors[0] < 0 {
+		return nil, hresultError("AddItems", id, r.errors[0])
 	}
-	if !r.hasResult {
-		return errors.New("AddItems: missing result")
+	if len(r.items) != 1 || r.items[0] == nil {
+		return nil, errors.New("AddItems: missing result")
 	}
-	return nil
+	return r.items[0], nil
 }
 
-type readOneRequest struct{ handle uint32 }
-
-func (r *readOneRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	return (&batchReadRequest{handles: []uint32{r.handle}}).MarshalNDR(ctx, w)
-}
-
-type readOneResponse struct {
-	client             uint32
-	timeLow, timeHigh  uint32
-	quality            uint16
-	variant            *oaut.Variant
-	itemError, hresult int32
-	hasState, hasError bool
-}
-
-func (r *readOneResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
-	*r = readOneResponse{}
-	response := &batchReadResponse{count: 1}
-	if err := response.UnmarshalNDR(ctx, w); err != nil {
-		return err
-	}
-	if len(response.states) == 1 {
-		*r = response.states[0]
-		r.hasState = true
-	}
-	if len(response.errors) == 1 {
-		r.itemError = response.errors[0]
-		r.hasError = true
-	}
-	r.hresult = response.hresult
-	return nil
-}
-
-func (r *readOneResponse) result(id string) (ReadResult, error) {
+func (r *batchReadResponse) singleResult(id string) (ReadResult, error) {
 	if r.hresult < 0 {
 		return ReadResult{}, hresultError("Read", "", r.hresult)
 	}
-	if !r.hasError {
+	if len(r.errors) != 1 {
 		return ReadResult{}, errors.New("Read: missing item HRESULT")
 	}
-	if r.itemError < 0 {
-		return ReadResult{}, hresultError("Read", id, r.itemError)
+	var state *binding.ItemState
+	if len(r.states) == 1 {
+		state = r.states[0]
 	}
-	if !r.hasState || r.variant == nil {
+	return readItemResult(id, state, r.errors[0])
+}
+
+func readItemResult(id string, state *binding.ItemState, code int32) (ReadResult, error) {
+	if code < 0 {
+		return ReadResult{}, hresultError("Read", id, code)
+	}
+	if state == nil || state.Timestamp == nil || state.DataValue == nil {
 		return ReadResult{}, errors.New("Read: missing item state or VARIANT")
 	}
-	value, err := scalarValue(r.variant)
+	value, err := scalarValue(state.DataValue)
 	if err != nil {
 		return ReadResult{}, err
 	}
-	ticks := uint64(r.timeLow) | uint64(r.timeHigh)<<32
 	return ReadResult{
 		ItemID:            id,
 		Value:             value,
-		Quality:           int16(r.quality),
-		SourceTimestampMs: int64(ticks/10000) - 11644473600000,
+		Quality:           int16(state.Quality),
+		SourceTimestampMs: filetimeUTC(*state.Timestamp).UnixMilli(),
 	}, nil
 }

@@ -5,33 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	ienumstring "github.com/oiweiwei/go-msrpc/msrpc/dcom/urlmon/ienumstring/v0"
 	"github.com/oiweiwei/go-msrpc/ndr"
-	iopcbrowse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
 )
-
-func orpcThis() *dcom.ORPCThis {
-	return &dcom.ORPCThis{Version: &dcom.COMVersion{MajorVersion: 5, MinorVersion: 7}}
-}
-
-type browseIDsResponse struct {
-	pointer *dcom.InterfacePointer
-	hresult int32
-}
-
-func (r *browseIDsResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
-	*r = browseIDsResponse{}
-	resp := &iopcbrowse.BrowseOPCItemIDsResponse{}
-	if err := resp.UnmarshalNDR(ctx, w); err != nil {
-		return err
-	}
-	if resp.IEnumString != nil {
-		r.pointer = resp.IEnumString.InterfacePointer()
-	}
-	r.hresult = resp.Return
-	return nil
-}
 
 type enumNextResponse struct {
 	requested uint32

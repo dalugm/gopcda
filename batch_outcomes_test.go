@@ -39,7 +39,7 @@ func TestBatchReadFailurePreservesObservedResults(t *testing.T) {
 					response := op.(*opcOp).resp.(*batchReadResponse)
 					if call == 1 {
 						response.errors[7] = -1
-						response.states[8].quality = 0x44
+						response.states[8].Quality = 0x44
 						return nil
 					}
 					switch failure {
@@ -231,7 +231,7 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				afterInvoke: func(op dcerpc.Operation, _ int32) error {
 					switch response := op.(*opcOp).resp.(type) {
 					case *batchAddResponse:
-						response.items[0].rights = AccessRead
+						response.items[0].AccessRights = AccessRead
 					case *batchWriteResponse:
 						if test.transport != nil {
 							return test.transport

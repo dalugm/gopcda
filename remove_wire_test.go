@@ -8,7 +8,7 @@ import (
 )
 
 func TestRemoveItemsWire(t *testing.T) {
-	wire, err := ndr.Marshal(&batchRemoveRequest{handles: []uint32{7, 9}})
+	wire, err := ndr.Marshal(removeItemsRequest([]uint32{7, 9}))
 	if err != nil {
 		t.Fatal(err)
 	}

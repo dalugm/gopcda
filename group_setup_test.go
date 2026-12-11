@@ -52,8 +52,12 @@ func (c *groupSetupConn) Invoke(
 	}
 	if local, ok := op.(*opcOp); ok {
 		switch r := local.resp.(type) {
-		case *addGroupResp:
-			*r = addGroupResp{ServerHandle: 3, RevisedRate: 500, GroupIface: c.groupReference}
+		case *iopcserver.AddGroupResponse:
+			*r = iopcserver.AddGroupResponse{
+				ServerGroup:       3,
+				RevisedUpdateRate: 500,
+				Unknown:           (*dcom.Unknown)(c.groupReference),
+			}
 		case *iopcserver.RemoveGroupResponse:
 			c.removed++
 		default:

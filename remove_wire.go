@@ -7,10 +7,8 @@ import (
 	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 )
 
-type batchRemoveRequest struct{ handles []uint32 }
-
-func (r *batchRemoveRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	return (&itemmgt.RemoveItemsRequest{This: orpcThis(), Server: r.handles}).MarshalNDR(ctx, w)
+func removeItemsRequest(handles []uint32) *itemmgt.RemoveItemsRequest {
+	return &itemmgt.RemoveItemsRequest{This: orpcThis(), Server: handles}
 }
 
 type batchRemoveResponse struct {

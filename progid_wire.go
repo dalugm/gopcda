@@ -1,11 +1,9 @@
 package opcda
 
 import (
-	"context"
+	"errors"
 	"fmt"
 
-	"github.com/oiweiwei/go-msrpc/msrpc/dtyp"
-	"github.com/oiweiwei/go-msrpc/ndr"
 	iopcserverlist "github.com/oiweiwei/go-opcda/opc/opccomn/iopcserverlist/v0"
 )
 
@@ -16,35 +14,23 @@ type progIDRequest struct {
 
 func (*progIDRequest) OpName() string { return "/IOPCServerList2/v0/CLSIDFromProgID" }
 
-type progIDResponse struct {
-	clsid   dtyp.GUID
-	hresult int32
-}
-
-func (r *progIDResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
-	*r = progIDResponse{}
-	resp := &iopcserverlist.ClassIDFromProgrammaticIDResponse{}
-	if err := resp.UnmarshalNDR(ctx, w); err != nil {
-		return err
-	}
-	if resp.ClassID != nil {
-		r.clsid = *resp.ClassID.GUID()
-	}
-	r.hresult = resp.Return
-	return nil
-}
-
-func (r *progIDResponse) result(progID string) (string, error) {
-	if r.hresult < 0 {
+func resolvedCLSID(
+	progID string,
+	r *iopcserverlist.ClassIDFromProgrammaticIDResponse,
+) (string, error) {
+	if r.Return < 0 {
 		return "", fmt.Errorf(
 			"resolve ProgID %q: %w",
 			progID,
-			hresultError("OPCEnum CLSIDFromProgID", "", r.hresult),
+			hresultError("OPCEnum CLSIDFromProgID", "", r.Return),
 		)
 	}
-	clsid := r.clsid.UUID().String()
-	if _, err := parseGUID(clsid); err != nil {
-		return "", fmt.Errorf("OPCEnum returned invalid CLSID: %w", err)
+	if r.ClassID.GUID().IsZero() {
+		return "", errors.New("OPCEnum returned invalid CLSID: CLSID must not be zero")
+	}
+	clsid := r.ClassID.String()
+	if clsid == "" {
+		return "", errors.New("OPCEnum returned invalid CLSID")
 	}
 	return clsid, nil
 }

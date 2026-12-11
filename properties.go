@@ -79,11 +79,7 @@ func readProperties(
 	available := &availablePropertiesResponse{}
 	if err := conn.Invoke(
 		ctx,
-		&opcOp{
-			rpcMethod: query,
-			req:       query,
-			resp:      available,
-		},
+		newOPCOp(query, available),
 		dcom.WithIPID(ipid),
 	); err != nil {
 		return nil, fmt.Errorf("QueryAvailableProperties: %w", err)
@@ -103,11 +99,7 @@ func readProperties(
 	values := &propertyValuesResponse{count: len(result)}
 	if err := conn.Invoke(
 		ctx,
-		&opcOp{
-			rpcMethod: get,
-			req:       get,
-			resp:      values,
-		},
+		newOPCOp(get, values),
 		dcom.WithIPID(ipid),
 	); err != nil {
 		return nil, fmt.Errorf("GetItemProperties: %w", err)

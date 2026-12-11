@@ -42,6 +42,10 @@ func transportOptions(cfg ServerConfig, opts ...dcerpc.Option) []dcerpc.Option {
 	)
 }
 
+func orpcThis() *dcom.ORPCThis {
+	return &dcom.ORPCThis{Version: &dcom.COMVersion{MajorVersion: 5, MinorVersion: 7}}
+}
+
 // opcOp sends generated OPC codecs over the connection and IPID already
 // selected by the session. HRESULT interpretation stays in the adapters so
 // successful status codes (including S_FALSE) retain their per-item results.
@@ -54,6 +58,15 @@ type opcOp struct {
 type rpcMethod interface {
 	OpNum() int
 	OpName() string
+}
+
+type rpcRequest interface {
+	rpcMethod
+	ndr.Marshaler
+}
+
+func newOPCOp(req rpcRequest, resp ndr.Unmarshaler) *opcOp {
+	return &opcOp{rpcMethod: req, req: req, resp: resp}
 }
 
 func (o *opcOp) MarshalNDRRequest(ctx context.Context, w ndr.Writer) error {
@@ -95,16 +108,14 @@ func (g *callGate) release() { <-g.busy }
 // Only IOPCServer calls share this gate. Group transports are independent.
 func (c *dcomConn) invokeServer(
 	ctx context.Context,
-	method rpcMethod,
-	req ndr.Marshaler,
+	req rpcRequest,
 	resp ndr.Unmarshaler,
 ) error {
 	if err := c.serverGate.acquire(ctx); err != nil {
 		return err
 	}
 	defer c.serverGate.release()
-	op := &opcOp{rpcMethod: method, req: req, resp: resp}
-	return invokePersistent(ctx, c.serverConn, c.serverIPID, op)
+	return invokePersistent(ctx, c.serverConn, c.serverIPID, newOPCOp(req, resp))
 }
 
 var errPersistentTransport = errors.New("persistent RPC transport failed")

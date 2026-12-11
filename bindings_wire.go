@@ -34,11 +34,12 @@ func (w bindingsWriter) WritePointer(ptr ndr.Pointer, bodies ...ndr.Marshaler) e
 }
 
 // bindingsReader preserves BSTR contents and bounds generated result arrays
-// by the requested batch size before allocation. It also wraps deferred
+// before allocation. Property enumeration has no request count. Wrap deferred
 // callbacks, since the NDR runtime supplies its underlying reader to them.
 type bindingsReader struct {
 	ndr.Reader
-	count int
+	count      int
+	properties bool
 }
 
 func (r bindingsReader) ReadPointer(
@@ -58,14 +59,19 @@ func (r bindingsReader) ReadPointer(
 	}
 	array := false
 	switch ptr.(type) {
-	case *[]*binding.ItemState, *[]*binding.ItemResult, *[]int32:
+	case *[]int32:
 		array = true
+	case *[]*binding.ItemState, *[]*binding.ItemResult:
+		array = !r.properties
+	case *[]uint32, *[]uint16, *[]string, *[]*oaut.Variant:
+		array = r.properties
 	}
 	wrapped := make([]ndr.Unmarshaler, len(bodies))
 	for i, body := range bodies {
 		wrapped[i] = ndr.UnmarshalNDRFunc(func(ctx context.Context, target ndr.Reader) error {
-			reader := bindingsReader{Reader: target, count: r.count}
-			if blob, ok := ptr.(*[]byte); ok {
+			reader := r
+			reader.Reader = target
+			if blob, ok := ptr.(*[]byte); ok && !r.properties {
 				wire := &bindingBlobReader{Reader: target}
 				if err := body.UnmarshalNDR(ctx, wire); err != nil {
 					return err
@@ -98,11 +104,16 @@ func (r *bindingArrayReader) ReadSize(size *uint64) error {
 	if err := r.Reader.ReadSize(size); err != nil {
 		return err
 	}
-	if r.first {
-		r.first = false
-		if r.count < 1 || r.count > maxBatchItems || *size != uint64(r.count) {
-			return fmt.Errorf("batch count %d, expected %d", *size, r.count)
+	if !r.first {
+		return nil
+	}
+	r.first = false
+	if r.properties {
+		if *size > maxBatchItems || (r.count >= 0 && *size != uint64(r.count)) {
+			return fmt.Errorf("invalid property array count %d", *size)
 		}
+	} else if r.count < 1 || r.count > maxBatchItems || *size != uint64(r.count) {
+		return fmt.Errorf("batch count %d, expected %d", *size, r.count)
 	}
 	return nil
 }

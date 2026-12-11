@@ -9,6 +9,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
@@ -86,7 +87,7 @@ func (c *dcomConn) writeItemWithBind(
 		ctx,
 		id,
 		bind,
-		func(conn dcerpc.Conn, ipid *dcom.IPID, item *addOneResponse) error {
+		func(conn dcerpc.Conn, ipid *dcom.IPID, item *binding.ItemResult) error {
 			setupComplete = true
 			var err error
 			status, err = writeSingleValue(ctx, conn, ipid, id, item, v)
@@ -108,27 +109,24 @@ func writeSingleValue(
 	conn dcerpc.Conn,
 	ipid *dcom.IPID,
 	id string,
-	item *addOneResponse,
+	item *binding.ItemResult,
 	v *oaut.Variant,
 ) (WriteStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, errors.Join(ErrWriteNotAttempted, err)
 	}
 	// AddItems access rights are hints; the Write response decides permission.
-	response := &writeOneResponse{}
+	response := &batchWriteResponse{count: 1}
 	if err := conn.Invoke(
 		ctx,
 		&opcOp{
 			rpcMethod: &syncio.WriteRequest{},
-			req:       &writeOneRequest{handle: item.handle, value: v},
+			req:       writeOneRequest(item.Server, v),
 			resp:      response,
 		},
 		dcom.WithIPID(ipid),
 	); err != nil {
 		return 0, unknownWrite(err)
 	}
-	if err := response.check(id); err != nil {
-		return 0, err
-	}
-	return WriteStatus(response.itemError), nil
+	return response.singleResult(id)
 }

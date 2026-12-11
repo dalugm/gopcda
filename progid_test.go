@@ -7,7 +7,9 @@ import (
 	"testing"
 	"unicode/utf16"
 
+	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/ndr"
+	iopcserverlist "github.com/oiweiwei/go-opcda/opc/opccomn/iopcserverlist/v0"
 )
 
 func TestProgIDWire(t *testing.T) {
@@ -63,11 +65,11 @@ func TestProgIDWire(t *testing.T) {
 		0,
 		0,
 	}
-	var r progIDResponse
+	var r iopcserverlist.ClassIDFromProgrammaticIDResponse
 	if err := ndr.Unmarshal(reply, &r); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := r.result("Vendor.Server.1"); err != nil || id != opcEnumCLSID {
+	if id, err := resolvedCLSID("Vendor.Server.1", &r); err != nil || id != opcEnumCLSID {
 		t.Fatalf("%s %v", id, err)
 	}
 	for n := range reply {
@@ -79,7 +81,7 @@ func TestProgIDWire(t *testing.T) {
 	if err := ndr.Unmarshal(reply, &r); err != nil {
 		t.Fatal(err)
 	}
-	_, err = r.result("Vendor.Server.1")
+	_, err = resolvedCLSID("Vendor.Server.1", &r)
 	var hr *HRESULTError
 	if !errors.As(err, &hr) || hr.Code != 0x80040154 || hr.ItemID != "" {
 		t.Fatalf("lost HRESULT: %v", err)
@@ -88,8 +90,17 @@ func TestProgIDWire(t *testing.T) {
 	if err := ndr.Unmarshal(reply, &r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.result("missing"); err == nil {
+	if _, err := resolvedCLSID("missing", &r); err == nil {
 		t.Fatal("accepted zero CLSID")
+	}
+}
+
+func TestResolveRejectsMissingAndMalformedClassID(t *testing.T) {
+	for _, id := range []*dcom.ClassID{nil, {Data1: 1, Data4: []byte{1}}} {
+		resp := &iopcserverlist.ClassIDFromProgrammaticIDResponse{ClassID: id}
+		if _, err := resolvedCLSID("Vendor.Server", resp); err == nil {
+			t.Fatalf("accepted invalid CLSID: %#v", id)
+		}
 	}
 }
 
@@ -106,7 +117,7 @@ func (f *fakeProgIDConnection) lookupProgID(context.Context, string) (string, er
 	return opcEnumCLSID, f.lookupErr
 }
 
-func (f *fakeProgIDConnection) closeResolver(ctx context.Context) error {
+func (f *fakeProgIDConnection) closeContext(ctx context.Context) error {
 	f.closed = ctx.Err() == nil
 	return f.closeErr
 }

@@ -90,6 +90,9 @@ func TestGroupAddItemsPreservesRegistrationMetadata(t *testing.T) {
 	if items[0].ServerHandle != items[6].ServerHandle || wire.calls.Load() != 1 {
 		t.Fatal("duplicate registration did not reuse its handle")
 	}
+	if items[0] == items[6] {
+		t.Fatal("duplicate entries share a mutable Item")
+	}
 	// Returned metadata is a snapshot; changing it must not corrupt the cache.
 	items[0].CanonicalType, items[0].AccessRights = VTEmpty, AccessWrite
 	again, err := g.AddItems(t.Context(), ids[:5])
@@ -121,8 +124,8 @@ func TestGroupAddItemsPreservesMetadataBeforeBatchFailure(t *testing.T) {
 			}
 			response := op.(*opcOp).resp.(*batchAddResponse)
 			for i := range response.items {
-				response.items[i].canonical = VTArray | VTR8
-				response.items[i].rights = AccessRead
+				response.items[i].CanonicalDataType = VTArray | VTR8
+				response.items[i].AccessRights = AccessRead
 			}
 			return nil
 		},
@@ -168,7 +171,7 @@ func (c *itemRemovalConn) Invoke(
 		return fmt.Errorf("RemoveItems opnum = %d, want 5", a.OpNum())
 	}
 	c.removeCalls++
-	c.removed = append(c.removed, a.req.(*batchRemoveRequest).handles...)
+	c.removed = append(c.removed, a.req.(*itemmgt.RemoveItemsRequest).Server...)
 	if c.fail != nil {
 		return c.fail
 	}

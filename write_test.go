@@ -11,6 +11,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/ndr"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 )
 
 func TestFloatWriteWire(t *testing.T) {
@@ -19,7 +20,7 @@ func TestFloatWriteWire(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := ndr.Marshal(&writeOneRequest{handle: 123, value: variant})
+		b, err := ndr.Marshal(writeOneRequest(123, variant))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,15 +53,15 @@ func TestWriteResponse(t *testing.T) {
 	b := make([]byte, 24)
 	binary.LittleEndian.PutUint32(b[8:], 0x20000)
 	binary.LittleEndian.PutUint32(b[12:], 1)
-	var r writeOneResponse
+	r := batchWriteResponse{count: 1}
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.check("A"); err != nil {
+	if _, err := r.singleResult("A"); err != nil {
 		t.Fatal(err)
 	}
 	for n := range b {
-		var r writeOneResponse
+		r := batchWriteResponse{count: 1}
 		if err := ndr.Unmarshal(b[:n], &r); err == nil {
 			t.Fatalf("truncation %d", n)
 		}
@@ -70,10 +71,10 @@ func TestWriteResponse(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.check("A"); err == nil {
+	if _, err := r.singleResult("A"); err == nil {
 		t.Fatal("accepted per-item failure")
 	}
-	if err := (&writeOneResponse{}).check("A"); err == nil {
+	if _, err := (&batchWriteResponse{count: 1}).singleResult("A"); err == nil {
 		t.Fatal("accepted missing result")
 	}
 }
@@ -115,7 +116,7 @@ func (c *writeConn) Invoke(
 ) error {
 	c.calls++
 	c.opnum = op.OpNum()
-	c.handle = op.(*opcOp).req.(*writeOneRequest).handle
+	c.handle = op.(*opcOp).req.(*batchWriteRequest).handles[0]
 	if c.transport != nil {
 		return c.transport
 	}
@@ -153,7 +154,7 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				conn,
 				&dcom.IPID{},
 				"A",
-				&addOneResponse{rights: test.rights, handle: 123},
+				&binding.ItemResult{AccessRights: test.rights, Server: 123},
 				v,
 			)
 			switch {
@@ -210,7 +211,7 @@ func TestSingleWriteCanceledBeforeDispatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	conn := &writeConn{}
-	_, err := writeSingleValue(ctx, conn, &dcom.IPID{}, "A", &addOneResponse{}, nil)
+	_, err := writeSingleValue(ctx, conn, &dcom.IPID{}, "A", &binding.ItemResult{}, nil)
 	if conn.calls != 0 || !errors.Is(err, context.Canceled) ||
 		!errors.Is(err, ErrWriteNotAttempted) ||
 		errors.Is(err, ErrWriteOutcomeUnknown) {

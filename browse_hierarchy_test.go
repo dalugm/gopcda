@@ -59,7 +59,7 @@ func (c *hierarchyRPC) Invoke(
 			op,
 			&browse.ChangeBrowsePositionResponse{That: &dcom.ORPCThat{}, Return: f.moveHRESULT},
 		)
-	case *browseIDsResponse:
+	case *browse.BrowseOPCItemIDsResponse:
 		var req browse.BrowseOPCItemIDsRequest
 		if err := roundTripBrowseRequest(local, &req); err != nil {
 			return err

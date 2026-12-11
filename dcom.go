@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 	"unicode/utf16"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
@@ -16,7 +15,6 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcetypes"
 	dcom "github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	iact "github.com/oiweiwei/go-msrpc/msrpc/dcom/iactivation/v0"
-	oaut "github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	dtyp "github.com/oiweiwei/go-msrpc/msrpc/dtyp"
 	"github.com/oiweiwei/go-msrpc/ssp"
 	"github.com/oiweiwei/go-opcda/opc/opcda/iopcgroupstatemgt/v0"
@@ -126,10 +124,7 @@ func activateWithDial(
 	}
 
 	req := &iact.RemoteActivationRequest{
-		ORPCThis: &dcom.ORPCThis{
-			Version: &dcom.COMVersion{MajorVersion: 5, MinorVersion: 7},
-			CID:     &dcom.CID{},
-		},
+		ORPCThis:                        orpcThis(),
 		ClassID:                         clsID,
 		Interfaces:                      1,
 		IIDs:                            []*dcom.IID{iid},
@@ -240,10 +235,11 @@ func parseGUID(s string) (*dtyp.GUID, error) {
 	if err != nil {
 		return nil, err
 	}
-	if u.Equals(&uuid.UUID{}) {
+	guid := dtyp.GUIDFromUUID(u)
+	if guid.IsZero() {
 		return nil, errors.New("CLSID must not be zero")
 	}
-	return dtyp.GUIDFromUUID(u), nil
+	return guid, nil
 }
 
 func extractTCPPort(bindings *dcom.DualStringArray) (string, error) {
@@ -285,12 +281,4 @@ var (
 	iopcItemMgtIID       = iopcitemmgt.ItemManagementIID
 	iopcSyncIOIID        = iopcsyncio.SyncIOIID
 	iopcGroupStateMgtIID = iopcgroupstatemgt.GroupStateManagementIID
-)
-
-var (
-	_ = iact.GoPackage
-	_ = dcom.GoPackage
-	_ = oaut.GoPackage
-	_ = dtyp.GoPackage
-	_ = time.Second
 )

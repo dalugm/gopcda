@@ -1,7 +1,6 @@
 package opcda
 
 import (
-	"context"
 	"encoding/binary"
 	"testing"
 
@@ -13,29 +12,16 @@ import (
 )
 
 func TestAddGroupBindingsPreserveUnicodeNameAndOptionalPointers(t *testing.T) {
-	bias, deadband := int32(-60), float32(12.5)
-	zeroBias, zeroDeadband := int32(0), float32(0)
 	for _, tt := range []struct {
 		name     string
-		bias     *int32
-		deadband *float32
-		nonNull  bool
+		deadband float32
 	}{
-		{name: "nil pointers"},
-		{name: "non-null pointers", bias: &bias, deadband: &deadband, nonNull: true},
-		{name: "explicit zero pointers", bias: &zeroBias, deadband: &zeroDeadband, nonNull: true},
+		{name: "non-zero deadband", deadband: 12.5},
+		{name: "explicit zero deadband", deadband: 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			const groupName = "\u03a9\U0001f642"
-			request := &addGroupReq{
-				Name:            groupName,
-				Active:          1,
-				ReqUpdateRate:   500,
-				ClientHandle:    7,
-				TimeBias:        tt.bias,
-				PercentDeadband: tt.deadband,
-				RIID:            iopcItemMgtIID,
-			}
+			request := persistentGroupRequest(groupName, 500, tt.deadband)
 			wire, err := ndr.Marshal(request)
 			if err != nil {
 				t.Fatal(err)
@@ -51,22 +37,10 @@ func TestAddGroupBindingsPreserveUnicodeNameAndOptionalPointers(t *testing.T) {
 				t.Fatalf("UTF-16 offset = %d, want 0: %x", got, wire)
 			}
 
-			// pTimeBias and pPercentDeadband are optional unique pointers. The
-			// generated null mask must preserve nil versus explicit zero values.
-			deadbandOffset := 68
-			if tt.nonNull {
-				deadbandOffset += 4 // The time bias referent follows its pointer.
-			}
-			for _, offset := range []int{64, deadbandOffset} {
-				if got := binary.LittleEndian.Uint32(wire[offset:]); (got != 0) != tt.nonNull {
-					t.Fatalf(
-						"pointer at offset %d = %#x, non-null want %t: %x",
-						offset,
-						got,
-						tt.nonNull,
-						wire,
-					)
-				}
+			// A null time bias must be followed by a non-null deadband pointer.
+			if binary.LittleEndian.Uint32(wire[64:]) != 0 ||
+				binary.LittleEndian.Uint32(wire[68:]) == 0 {
+				t.Fatalf("unexpected optional group pointers: %x", wire)
 			}
 
 			var decoded iopcserver.AddGroupRequest
@@ -74,12 +48,9 @@ func TestAddGroupBindingsPreserveUnicodeNameAndOptionalPointers(t *testing.T) {
 				t.Fatal(err)
 			}
 			if decoded.Name != groupName || !decoded.Active || decoded.RequestedUpdateRate != 500 ||
-				decoded.ClientGroup != 7 {
-				t.Fatalf("decoded generated request: %+v", decoded)
-			}
-			if tt.nonNull &&
-				(decoded.TimeBias != *tt.bias || decoded.PercentDeadband != *tt.deadband) {
-				t.Fatalf("decoded generated pointer values: %+v", decoded)
+				decoded.ClientGroup != 0 || decoded.PercentDeadband != tt.deadband ||
+				decoded.NullMask != iopcserver.AddGroupNullMaskTimeBias {
+				t.Fatalf("decoded persistent group: %+v", decoded)
 			}
 		})
 	}
@@ -95,12 +66,12 @@ func TestServerBindingsDecodeGeneratedResponses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var group addGroupResp
+	var group iopcserver.AddGroupResponse
 	if err := ndr.Unmarshal(groupWire, &group); err != nil {
 		t.Fatal(err)
 	}
-	if group.ServerHandle != 123 || group.RevisedRate != 1000 || group.GroupIface == nil ||
-		string(group.GroupIface.Data) != "\x01\x02\x03\x04" {
+	if group.ServerGroup != 123 || group.RevisedUpdateRate != 1000 || group.Unknown == nil ||
+		string(group.Unknown.Data) != "\x01\x02\x03\x04" {
 		t.Fatalf("decoded AddGroup response: %+v", group)
 	}
 
@@ -119,21 +90,23 @@ func TestServerBindingsDecodeGeneratedResponses(t *testing.T) {
 			VendorInformation: "\u03a9\u00e9",
 		},
 	}
-	statusWire, err := ndr.Marshal(
-		ndr.MarshalNDRFunc(func(ctx context.Context, w ndr.Writer) error {
-			return statusResponse.MarshalNDR(ctx, bindingsWriter{w})
-		}),
-	)
+	statusWire, err := ndr.Marshal(statusResponse)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var status getStatusResp
-	if err := ndr.Unmarshal(statusWire, &status); err != nil {
+	var decoded iopcserver.GetStatusResponse
+	if err := ndr.Unmarshal(statusWire, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if status.StatusData == nil || status.StatusData.Times != [6]uint32{
-		0x11111111, 0x22222222, 0x33333333, 0x44444444, 0x55555555, 0x66666666,
-	} || status.StatusData.Vendor != "\u03a9\u00e9" {
+	status, err := serverStatusFromResponse(&decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := statusResponse.ServerStatus
+	if status.StartTime != filetimeUTC(*want.StartTime) ||
+		status.CurrentTime != filetimeUTC(*want.CurrentTime) ||
+		status.LastUpdateTime != filetimeUTC(*want.LastUpdateTime) ||
+		status.VendorInfo != want.VendorInformation {
 		t.Fatalf("decoded GetStatus response: %+v", status)
 	}
 }

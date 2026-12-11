@@ -73,7 +73,7 @@ func (c *dcomConn) bindRemoteUnknown(
 	ctx context.Context,
 	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
 ) (rem.RemoteUnknownClient, context.CancelFunc, error) {
-	if c.remoteUnknown == nil || c.remoteUnknown.UUID().Equals(&uuid.UUID{}) {
+	if c.remoteUnknown.GUID().IsZero() {
 		return nil, nil, errors.New("activation omitted IRemUnknown IPID")
 	}
 	conn, cancel, err := bindCleanupTransport(
@@ -102,7 +102,7 @@ func (c *dcomConn) queryInterfaces(
 	object *dcom.IPID,
 	iids ...*dcom.IID,
 ) ([]*dcom.RemoteInterfaceReference, error) {
-	if object == nil || object.UUID().Equals(&uuid.UUID{}) {
+	if object.GUID().IsZero() {
 		return nil, errors.New("missing source interface IPID")
 	}
 	response, err := remote.RemoteQueryInterface(ctx, &rem.RemoteQueryInterfaceRequest{
@@ -154,7 +154,7 @@ func (c *dcomConn) queryReference(
 		return nil, hresultError("RemQueryInterface", "", result.HResult)
 	}
 	ref := result.Std
-	if ref == nil || ref.IPID == nil || ref.IPID.UUID().Equals(&uuid.UUID{}) {
+	if ref == nil || ref.IPID.GUID().IsZero() {
 		return nil, errors.New("missing interface IPID")
 	}
 	if ref.OXID != c.serverOXID {

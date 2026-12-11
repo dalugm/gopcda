@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
@@ -16,9 +15,10 @@ type availablePropertiesResponse struct {
 
 func (r *availablePropertiesResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
 	*r = availablePropertiesResponse{}
+	// Enumeration has no requested count. Cross-check all three arrays below.
 	if err := r.QueryAvailablePropertiesResponse.UnmarshalNDR(
 		ctx,
-		propertyReader{Reader: w, count: -1},
+		bindingsReader{Reader: w, properties: true, count: -1},
 	); err != nil {
 		return err
 	}
@@ -49,73 +49,12 @@ func (r *propertyValuesResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader)
 	r.GetItemPropertiesResponse = props.GetItemPropertiesResponse{}
 	if err := r.GetItemPropertiesResponse.UnmarshalNDR(
 		ctx,
-		propertyReader{Reader: w, count: r.count},
+		bindingsReader{Reader: w, properties: true, count: r.count},
 	); err != nil {
 		return err
 	}
 	if r.Return >= 0 && (len(r.Data) != r.count || len(r.Errors) != r.count) {
 		return errors.New("inconsistent property value counts")
-	}
-	return nil
-}
-
-// Bound arrays before generated decoders allocate them. Enumeration has no
-// request count; its three arrays are cross-checked after decoding instead.
-type propertyReader struct {
-	ndr.Reader
-	count int
-}
-
-func (r propertyReader) ReadPointer(
-	ptr ndr.Pointer,
-	setter func(any),
-	bodies ...ndr.Unmarshaler,
-) error {
-	if value, ok := ptr.(**oaut.Variant); ok {
-		return r.Reader.ReadPointer(
-			ptr,
-			setter,
-			ndr.UnmarshalNDRFunc(func(ctx context.Context, target ndr.Reader) error {
-				*value = &oaut.Variant{}
-				return unmarshalReadVariant(ctx, target, *value)
-			}),
-		)
-	}
-	array := false
-	switch ptr.(type) {
-	case *[]uint32, *[]uint16, *[]string, *[]int32, *[]*oaut.Variant:
-		array = true
-	}
-	wrapped := make([]ndr.Unmarshaler, len(bodies))
-	for i, body := range bodies {
-		wrapped[i] = ndr.UnmarshalNDRFunc(func(ctx context.Context, target ndr.Reader) error {
-			reader := propertyReader{Reader: target, count: r.count}
-			if array {
-				return body.UnmarshalNDR(
-					ctx,
-					&propertyArrayReader{propertyReader: reader, first: true},
-				)
-			}
-			return body.UnmarshalNDR(ctx, reader)
-		})
-	}
-	return r.Reader.ReadPointer(ptr, setter, wrapped...)
-}
-
-type propertyArrayReader struct {
-	propertyReader
-	first bool
-}
-
-func (r *propertyArrayReader) ReadSize(size *uint64) error {
-	if err := r.Reader.ReadSize(size); err != nil {
-		return err
-	}
-	if r.first {
-		r.first = false
-		if *size > maxBatchItems || (r.count >= 0 && *size != uint64(r.count)) {
-			return fmt.Errorf("invalid property array count %d", *size)
-		}
 	}
 	return nil
 }

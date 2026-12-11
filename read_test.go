@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/oiweiwei/go-msrpc/ndr"
+	iopcserver "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 )
 
 func readFixture() []byte {
@@ -30,11 +31,11 @@ func readFixture() []byte {
 
 func TestReadFloatQualityAndTime(t *testing.T) {
 	b := readFixture()
-	var r readOneResponse
+	r := batchReadResponse{count: 1}
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	result, err := r.result("test.VALUE")
+	result, err := r.singleResult("test.VALUE")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,12 +46,12 @@ func TestReadFloatQualityAndTime(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	result, err = r.result("test.VALUE")
+	result, err = r.singleResult("test.VALUE")
 	if err != nil || QualityIsGood(result.Quality) {
 		t.Fatalf("%+v %v", result, err)
 	}
 	for n := range b {
-		var r readOneResponse
+		r := batchReadResponse{count: 1}
 		if err := ndr.Unmarshal(b[:n], &r); err == nil {
 			t.Fatalf("accepted truncation %d", n)
 		}
@@ -60,21 +61,54 @@ func TestReadFloatQualityAndTime(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.result("missing"); err == nil {
+	if _, err := r.singleResult("missing"); err == nil {
 		t.Fatal("accepted per-item failure")
 	}
 }
 
-func TestDeviceReadRequest(t *testing.T) {
-	b, err := ndr.Marshal(&readOneRequest{handle: 0x12345678})
-	if err != nil {
+func TestReadRequestSourceAndHandles(t *testing.T) {
+	for _, tt := range []struct {
+		cache  bool
+		source uint16
+	}{
+		{cache: false, source: 2},
+		{cache: true, source: 1},
+	} {
+		b, err := ndr.Marshal(readRequest([]uint32{0x12345678}, tt.cache))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) != 48 || binary.LittleEndian.Uint16(b[32:]) != tt.source ||
+			binary.LittleEndian.Uint32(b[36:]) != 1 ||
+			binary.LittleEndian.Uint32(b[40:]) != 1 ||
+			binary.LittleEndian.Uint32(b[44:]) != 0x12345678 {
+			t.Fatalf("cache=%t: %x", tt.cache, b)
+		}
+	}
+}
+
+func TestSingleItemFailureWithoutValues(t *testing.T) {
+	// S_FALSE with a null value array can still identify a rejected item.
+	wire := make([]byte, 28)
+	binary.LittleEndian.PutUint32(wire[12:], 0x20000)
+	binary.LittleEndian.PutUint32(wire[16:], 1)
+	binary.LittleEndian.PutUint32(wire[20:], 0xc0040007)
+	binary.LittleEndian.PutUint32(wire[24:], 1)
+	add := batchAddResponse{count: 1}
+	read := batchReadResponse{count: 1}
+	if err := ndr.Unmarshal(wire, &add); err != nil {
 		t.Fatal(err)
 	}
-	if len(b) != 48 || binary.LittleEndian.Uint16(b[32:]) != 2 ||
-		binary.LittleEndian.Uint32(b[36:]) != 1 ||
-		binary.LittleEndian.Uint32(b[40:]) != 1 ||
-		binary.LittleEndian.Uint32(b[44:]) != 0x12345678 {
-		t.Fatalf("%x", b)
+	if err := ndr.Unmarshal(wire, &read); err != nil {
+		t.Fatal(err)
+	}
+	_, addErr := add.singleResult("missing")
+	_, readErr := read.singleResult("missing")
+	for _, err := range []error{addErr, readErr} {
+		hr, ok := errors.AsType[*HRESULTError](err)
+		if !ok || hr.ItemID != "missing" || hr.Code != 0xc0040007 {
+			t.Fatalf("lost item HRESULT: %v", err)
+		}
 	}
 }
 
@@ -88,7 +122,7 @@ func TestReadRejectsInvalidInput(t *testing.T) {
 }
 
 func TestAddGroupReferenceStringAndResponse(t *testing.T) {
-	b, err := ndr.Marshal(&addGroupReq{Name: "", RIID: iopcItemMgtIID})
+	b, err := ndr.Marshal(temporaryGroupRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,21 +131,30 @@ func TestAddGroupReferenceStringAndResponse(t *testing.T) {
 		binary.LittleEndian.Uint32(b[40:]) != 1 {
 		t.Fatalf("%x", b)
 	}
+	// The temporary group is inactive and leaves both optional pointers null.
+	var req iopcserver.AddGroupRequest
+	if err := ndr.Unmarshal(b, &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Active || req.RequestedUpdateRate != 1000 || req.ClientGroup != 1 ||
+		req.NullMask != iopcserver.AddGroupNullMaskRequestAll {
+		t.Fatalf("unexpected temporary group: %+v", req)
+	}
 	response := make([]byte, 24)
 	binary.LittleEndian.PutUint32(response[8:], 123)
 	binary.LittleEndian.PutUint32(response[12:], 1000)
 	binary.LittleEndian.PutUint32(response[20:], 0x80070005)
-	var r addGroupResp
+	var r iopcserver.AddGroupResponse
 	if err := ndr.Unmarshal(response, &r); err != nil {
 		t.Fatal(err)
 	}
-	if r.ServerHandle != 123 || r.GroupIface != nil || uint32(r.Return) != 0x80070005 {
+	if r.ServerGroup != 123 || r.Unknown != nil || uint32(r.Return) != 0x80070005 {
 		t.Fatalf("%+v", r)
 	}
 }
 
 func TestAddOneItemRequest(t *testing.T) {
-	b, err := ndr.Marshal(&addOneRequest{id: "A"})
+	b, err := ndr.Marshal(addOneRequest("A"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,18 +184,19 @@ func TestAddOneItemResultAndFailure(t *testing.T) {
 	put(24, 1)
 	put(36, 0x20004)
 	put(40, 1)
-	var r addOneResponse
+	r := batchAddResponse{count: 1}
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.check("A"); err != nil {
+	item, err := r.singleResult("A")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if r.handle != 123 || r.canonical != 4 || r.rights != 1 {
-		t.Fatalf("%+v", r)
+	if item.Server != 123 || item.CanonicalDataType != 4 || item.AccessRights != 1 {
+		t.Fatalf("%+v", item)
 	}
 	for n := range b {
-		var r addOneResponse
+		r := batchAddResponse{count: 1}
 		if err := ndr.Unmarshal(b[:n], &r); err == nil {
 			t.Fatalf("accepted truncation %d", n)
 		}
@@ -162,9 +206,8 @@ func TestAddOneItemResultAndFailure(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	if hr, ok := errors.AsType[*HRESULTError](
-		r.check("A"),
-	); !ok || hr.ItemID != "A" ||
+	_, err = r.singleResult("A")
+	if hr, ok := errors.AsType[*HRESULTError](err); !ok || hr.ItemID != "A" ||
 		hr.Code != 0xc0040007 {
 		t.Fatalf("wrong item error: %v", hr)
 	}
@@ -184,17 +227,17 @@ func TestReadScalarTypes(t *testing.T) {
 		binary.LittleEndian.PutUint16(b[48:], tt.vt)
 		binary.LittleEndian.PutUint32(b[56:], uint32(tt.vt))
 		binary.LittleEndian.PutUint32(b[60:], tt.bits)
-		var r readOneResponse
+		r := batchReadResponse{count: 1}
 		if err := ndr.Unmarshal(b, &r); err != nil {
 			t.Fatal(err)
 		}
-		v, err := r.result("A")
+		v, err := r.singleResult("A")
 		if err != nil || v.Value != tt.want {
 			t.Fatalf("vt=%d value=%+v error=%v", tt.vt, v, err)
 		}
 	}
-	r := readOneResponse{hasError: true}
-	if _, err := r.result("A"); err == nil {
+	r := batchReadResponse{count: 1, errors: []int32{0}}
+	if _, err := r.singleResult("A"); err == nil {
 		t.Fatal("accepted missing state")
 	}
 }

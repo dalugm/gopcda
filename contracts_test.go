@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 )
 
 func TestHRESULTClassification(t *testing.T) {
@@ -175,7 +176,7 @@ func TestItemErrorsExposeHRESULT(t *testing.T) {
 	if !errors.As(items[0].Error, &hr) || hr.ItemID != "missing" {
 		t.Fatal(items[0].Error)
 	}
-	r := &batchReadResponse{count: 1, states: []readOneResponse{{}}, errors: []int32{-1}}
+	r := &batchReadResponse{count: 1, states: []*binding.ItemState{{}}, errors: []int32{-1}}
 	if err := r.check(); err != nil {
 		t.Fatal(err)
 	}
@@ -260,12 +261,17 @@ func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
 }
 
 func TestSingleWriteResultClassification(t *testing.T) {
-	r := &writeOneResponse{hasError: true, itemError: -1}
+	r := &batchWriteResponse{count: 1, errors: []int32{-1}}
 	var hr *HRESULTError
-	if err := r.check("A"); !errors.As(err, &hr) || hr.Code != 0xffffffff {
+	if _, err := r.singleResult("A"); !errors.As(err, &hr) || hr.Code != 0xffffffff {
 		t.Fatal(err)
 	}
-	if err := (&writeOneResponse{}).check("A"); !errors.Is(err, ErrWriteOutcomeUnknown) {
+	if _, err := (&batchWriteResponse{count: 1}).singleResult(
+		"A",
+	); !errors.Is(
+		err,
+		ErrWriteOutcomeUnknown,
+	) {
 		t.Fatal(err)
 	}
 }

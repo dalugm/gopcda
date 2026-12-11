@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-
-	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 )
 
 func (c *dcomConn) removeItems(
@@ -36,11 +34,12 @@ func (c *dcomConn) removeItems(
 			handles[i] = g.items[id].handle
 		}
 		r := &batchRemoveResponse{count: len(chunk)}
-		// IOPCItemMgt inherits IUnknown; AddItems and ValidateItems precede RemoveItems.
-		err := invokePersistent(ctx, g.itemConn, g.itemIPID, &opcOp{
-			rpcMethod: &itemmgt.RemoveItemsRequest{},
-			req:       &batchRemoveRequest{handles: handles}, resp: r,
-		})
+		err := invokePersistent(
+			ctx,
+			g.itemConn,
+			g.itemIPID,
+			newOPCOp(removeItemsRequest(handles), r),
+		)
 		if err == nil && r.hresult < 0 {
 			err = hresultError("RemoveItems", "", r.hresult)
 		}

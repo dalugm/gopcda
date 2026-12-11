@@ -8,9 +8,9 @@ import (
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	serverbinding "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
-	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 // ReadItem reads one full ItemID from the device using OPC DA 2 synchronous IO.
@@ -47,20 +47,16 @@ func (c *dcomConn) readItemWithBind(
 		ctx,
 		id,
 		bind,
-		func(conn dcerpc.Conn, ipid *dcom.IPID, item *addOneResponse) error {
-			response := &readOneResponse{}
+		func(conn dcerpc.Conn, ipid *dcom.IPID, item *binding.ItemResult) error {
+			response := &batchReadResponse{count: 1}
 			if err := conn.Invoke(
 				ctx,
-				&opcOp{
-					rpcMethod: &syncio.ReadRequest{},
-					req:       &readOneRequest{handle: item.handle},
-					resp:      response,
-				},
+				newOPCOp(readRequest([]uint32{item.Server}, false), response),
 				dcom.WithIPID(ipid),
 			); err != nil {
 				return fmt.Errorf("IOPCSyncIO.Read: %w", err)
 			}
-			result, err := response.result(id)
+			result, err := response.singleResult(id)
 			if err != nil {
 				return err
 			}
@@ -75,7 +71,7 @@ func (c *dcomConn) withSingleItem(
 	ctx context.Context,
 	id string,
 	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
-	action func(dcerpc.Conn, *dcom.IPID, *addOneResponse) error,
+	action func(dcerpc.Conn, *dcom.IPID, *binding.ItemResult) error,
 ) (retErr error) {
 	if err := c.beginObjectOperation(); err != nil {
 		return err
@@ -90,15 +86,8 @@ func (c *dcomConn) withSingleItem(
 	}
 	defer cancelRemote()
 	defer func() { retErr = errors.Join(retErr, closeRPC(remote.Conn())) }()
-	group := &addGroupResp{}
-	req := &addGroupReq{
-		Name:          "",
-		Active:        0,
-		ReqUpdateRate: 1000,
-		ClientHandle:  1,
-		RIID:          iopcItemMgtIID,
-	}
-	if err := c.invokeServer(ctx, &serverbinding.AddGroupRequest{}, req, group); err != nil {
+	group := &serverbinding.AddGroupResponse{}
+	if err := c.invokeServer(ctx, temporaryGroupRequest(), group); err != nil {
 		return fmt.Errorf("AddGroup: %w", err)
 	}
 	if group.Return < 0 {
@@ -112,7 +101,7 @@ func (c *dcomConn) withSingleItem(
 		if releaseErr != nil {
 			releaseErr = fmt.Errorf("release item interfaces: %w", releaseErr)
 		}
-		removeErr := c.removeRemoteGroup(cleanup, int(group.ServerHandle))
+		removeErr := c.removeRemoteGroup(cleanup, int(group.ServerGroup))
 		if removeErr != nil {
 			removeErr = fmt.Errorf("remove temporary item group: %w", removeErr)
 		}
@@ -120,7 +109,10 @@ func (c *dcomConn) withSingleItem(
 			retErr = errors.Join(retErr, err)
 		}
 	}()
-	itemRef, err := decodeStandardReference(group.GroupIface, iopcItemMgtIID.GUID().UUID())
+	itemRef, err := decodeStandardReference(
+		group.Unknown.InterfacePointer(),
+		iopcItemMgtIID.GUID().UUID(),
+	)
 	if err != nil {
 		return fmt.Errorf("AddGroup interface: %w", err)
 	}
@@ -133,19 +125,20 @@ func (c *dcomConn) withSingleItem(
 		return fmt.Errorf("bind IOPCItemMgt: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, closeRPC(itemConn)) }()
-	added := &addOneResponse{}
+	added := &batchAddResponse{count: 1}
 	if err := itemConn.Invoke(
 		ctx,
 		&opcOp{
 			rpcMethod: &itemmgt.AddItemsRequest{},
-			req:       &addOneRequest{id: id},
+			req:       addOneRequest(id),
 			resp:      added,
 		},
 		dcom.WithIPID(itemRef.IPID),
 	); err != nil {
 		return fmt.Errorf("AddItems: %w", err)
 	}
-	if err := added.check(id); err != nil {
+	item, err := added.singleResult(id)
+	if err != nil {
 		return err
 	}
 	syncRefs, err := c.queryInterfaces(ctx, remote, itemRef.IPID, iopcSyncIOIID)
@@ -158,5 +151,5 @@ func (c *dcomConn) withSingleItem(
 		return fmt.Errorf("bind IOPCSyncIO: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, closeRPC(syncConn)) }()
-	return action(syncConn, syncRefs[0].IPID, added)
+	return action(syncConn, syncRefs[0].IPID, item)
 }

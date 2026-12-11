@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
-	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 )
@@ -101,10 +100,10 @@ func (c *dcomConn) releaseServerReference(ctx context.Context) error {
 	if c.serverRefs == 0 {
 		return nil
 	}
-	if c.remoteUnknown == nil || c.remoteUnknown.UUID().Equals(&uuid.UUID{}) {
+	if c.remoteUnknown.GUID().IsZero() {
 		return errors.New("activation omitted IRemUnknown IPID for release")
 	}
-	if c.serverIPID == nil || c.serverIPID.UUID().Equals(&uuid.UUID{}) || c.serverConn == nil {
+	if c.serverIPID.GUID().IsZero() || c.serverConn == nil {
 		return errors.New("activation omitted server interface for release")
 	}
 	auth := newNTLMContext(ctx, c.cfg)

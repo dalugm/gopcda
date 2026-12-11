@@ -17,6 +17,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
+	"github.com/oiweiwei/go-msrpc/msrpc/dcom/urlmon"
 	"github.com/oiweiwei/go-msrpc/ndr"
 	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 	browse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
@@ -135,7 +136,7 @@ func (c *objectCleanupRPC) Invoke(
 			return errors.New("unexpected query organization operation")
 		}
 		return ndr.Unmarshal(c.state.organizationReply, response)
-	case *browseIDsResponse:
+	case *browse.BrowseOPCItemIDsResponse:
 		if c.state.failure == "request enumerator" {
 			return context.DeadlineExceeded
 		}
@@ -144,20 +145,27 @@ func (c *objectCleanupRPC) Invoke(
 			return err
 		}
 		c.state.browseRequest = data
-		*response = browseIDsResponse{pointer: c.state.browsePointer, hresult: sFalse}
+		*response = browse.BrowseOPCItemIDsResponse{
+			IEnumString: (*urlmon.EnumString)(c.state.browsePointer),
+			Return:      sFalse,
+		}
 		if c.state.hasMatches {
-			response.hresult = 0
+			response.Return = 0
 		}
 	case *enumNextResponse:
 		if c.state.readErr != nil {
 			return c.state.readErr
 		}
 		response.hresult = sFalse
-	case *addGroupResp:
-		*response = addGroupResp{ServerHandle: 3, GroupIface: c.state.reference}
-	case *addOneResponse:
-		*response = addOneResponse{handle: 1, hasResult: true, hasError: true}
-	case *readOneResponse:
+	case *iopcserver.AddGroupResponse:
+		*response = iopcserver.AddGroupResponse{
+			ServerGroup: 3,
+			Unknown:     (*dcom.Unknown)(c.state.reference),
+		}
+	case *batchAddResponse:
+		response.items = []*binding.ItemResult{{Server: 1}}
+		response.errors = []int32{0}
+	case *batchReadResponse:
 		if c.state.readErr != nil {
 			return c.state.readErr
 		}
@@ -165,10 +173,9 @@ func (c *objectCleanupRPC) Invoke(
 		binary.LittleEndian.PutUint64(wire[20:], 116444736010000000)
 		binary.LittleEndian.PutUint16(wire[28:], 0x18)
 		return ndr.Unmarshal(wire, response)
-	case *writeOneResponse:
+	case *batchWriteResponse:
 		c.state.writes++
-		response.hasError = true
-		response.itemError = c.state.writeStatus
+		response.errors = []int32{c.state.writeStatus}
 	case *iopcserver.RemoveGroupResponse:
 		c.state.removed = true
 		if c.state.failure == "remove" {

@@ -201,7 +201,8 @@ func TestServerCloseWithoutActivatedReferences(t *testing.T) {
 
 func TestResolverCloseReleasesActivatedReferenceOnce(t *testing.T) {
 	c, wire := testServerReleaseConn()
-	if err := c.closeResolver(context.Background()); err != nil {
+	var resolver progIDConnection = c
+	if err := resolver.closeContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.closeContext(context.Background()); err != nil {

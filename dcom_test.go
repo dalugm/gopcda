@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/binary"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/ndr"
+	iopcserver "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
 )
 
 func TestParseGUID(t *testing.T) {
@@ -67,11 +69,11 @@ func statusFixture() []byte {
 
 func TestStatusResponse(t *testing.T) {
 	b := statusFixture()
-	var r getStatusResp
+	var r iopcserver.GetStatusResponse
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	s, err := r.serverStatus()
+	s, err := serverStatusFromResponse(&r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +82,7 @@ func TestStatusResponse(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	for n := range b {
-		var r getStatusResp
+		var r iopcserver.GetStatusResponse
 		if err := ndr.Unmarshal(b[:n], &r); err == nil {
 			t.Fatalf("accepted truncated response %d", n)
 		}
@@ -90,14 +92,14 @@ func TestStatusResponse(t *testing.T) {
 	if err := ndr.Unmarshal(fail, &r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.serverStatus(); err == nil {
+	if _, err := serverStatusFromResponse(&r); err == nil {
 		t.Fatal("accepted failed HRESULT")
 	}
-	var empty getStatusResp
+	var empty iopcserver.GetStatusResponse
 	if err := ndr.Unmarshal(make([]byte, 16), &empty); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := empty.serverStatus(); err == nil {
+	if _, err := serverStatusFromResponse(&empty); err == nil {
 		t.Fatal("accepted nil status")
 	}
 }
@@ -127,5 +129,40 @@ func TestGetStatusUsesBoundInterfaceAndWireOpnum(t *testing.T) {
 	}
 	if conn.opnum != 6 || s.VendorInfo != "\u03a9\u00e9" {
 		t.Fatalf("opnum=%d status=%+v", conn.opnum, s)
+	}
+}
+
+func TestStatusAndSampleFILETIME(t *testing.T) {
+	const unixEpoch = 116_444_736_000_000_000
+	for _, tt := range []struct {
+		ticks uint64
+		want  time.Time
+	}{
+		{0, time.Date(1601, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{unixEpoch - 1, time.Unix(-1, 999999900).UTC()},
+		{unixEpoch, time.Unix(0, 0).UTC()},
+		{unixEpoch + 1, time.Unix(0, 100).UTC()},
+		{unixEpoch + 5_000_000, time.Unix(0, 500_000_000).UTC()},
+	} {
+		wire := statusFixture()
+		binary.LittleEndian.PutUint64(wire[12:], tt.ticks)
+		var status iopcserver.GetStatusResponse
+		if err := ndr.Unmarshal(wire, &status); err != nil {
+			t.Fatal(err)
+		}
+		got, err := serverStatusFromResponse(&status)
+		if err != nil || got.StartTime != tt.want {
+			t.Fatalf("status FILETIME %d: %+v, %v", tt.ticks, got, err)
+		}
+		wire = readFixture()
+		binary.LittleEndian.PutUint64(wire[20:], tt.ticks)
+		sample := batchReadResponse{count: 1}
+		if err := ndr.Unmarshal(wire, &sample); err != nil {
+			t.Fatal(err)
+		}
+		result, err := sample.singleResult("A")
+		if err != nil || result.SourceTimestampMs != tt.want.UnixMilli() {
+			t.Fatalf("sample FILETIME %d: %+v, %v", tt.ticks, result, err)
+		}
 	}
 }

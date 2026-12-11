@@ -72,11 +72,12 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 				}
 				continue
 			}
+			item := r.items[i]
 			v := registeredItem{
-				r.items[i].handle,
-				clients[i],
-				r.items[i].rights,
-				r.items[i].canonical,
+				handle:    item.Server,
+				client:    clients[i],
+				rights:    item.AccessRights,
+				canonical: item.CanonicalDataType,
 			}
 			g.items[id] = v
 			g.orderedIDs = nil
@@ -166,11 +167,7 @@ func (c *dcomConn) readLocked(
 		if err := invokePersistent(
 			ctx,
 			g.syncConn, g.syncIPID,
-			&opcOp{
-				rpcMethod: &syncio.ReadRequest{},
-				req:       &batchReadRequest{handles: handles[start:end], cache: cache},
-				resp:      r,
-			},
+			newOPCOp(readRequest(handles[start:end], cache), r),
 		); err != nil {
 			return partialResults(), err
 		}

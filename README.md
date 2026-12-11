@@ -251,6 +251,8 @@ ordering, DATE timezone semantics and CLI input formats.
   interpreting samples.  CLI reads expose the raw `quality`,
   `qualityClass` and `qualityDescription`; scripts can test
   `qualityClass == "good"` instead of the former `qualityGood`.
+  A zero FILETIME appears as `1601-01-01T00:00:00Z` (Unix milliseconds
+  `-11644473600000`). Check the quality before using the sample.
 - The library never retries writes automatically. Use `errors.Is` to check
   write errors. A write that expires while waiting for recovery reports
   `ErrWriteNotAttempted`. If the connection drops before an acknowledgement

@@ -33,15 +33,12 @@ func (r *batchAddRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
 			Client:     r.clients[i],
 		}
 	}
-	return (&itemmgt.AddItemsRequest{This: orpcThis(), ItemArray: items}).MarshalNDR(
-		ctx,
-		bindingsWriter{w},
-	)
+	return (&itemmgt.AddItemsRequest{This: orpcThis(), ItemArray: items}).MarshalNDR(ctx, w)
 }
 
 type batchAddResponse struct {
 	count   int
-	items   []addOneResponse
+	items   []*binding.ItemResult
 	errors  []int32
 	hresult int32
 }
@@ -52,45 +49,29 @@ func (r *batchAddResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error
 	if err := response.UnmarshalNDR(ctx, bindingsReader{Reader: w, count: r.count}); err != nil {
 		return err
 	}
-	if response.AddResults != nil {
-		r.items = make([]addOneResponse, len(response.AddResults))
-		for i, item := range response.AddResults {
-			if item == nil {
-				return errors.New("AddItems: null result")
-			}
-			if item.Blob != nil && uint64(len(item.Blob)) != uint64(item.BlobSize) {
-				return errors.New("invalid item blob length")
-			}
-			r.items[i] = addOneResponse{
-				handle:    item.Server,
-				canonical: item.CanonicalDataType,
-				rights:    item.AccessRights,
-			}
+	for _, item := range response.AddResults {
+		if item == nil {
+			return errors.New("AddItems: null result")
+		}
+		if item.Blob != nil && uint64(len(item.Blob)) != uint64(item.BlobSize) {
+			return errors.New("invalid item blob length")
 		}
 	}
-	r.errors, r.hresult = response.Errors, response.Return
+	r.items, r.errors, r.hresult = response.AddResults, response.Errors, response.Return
 	return nil
 }
 
-type batchReadRequest struct {
-	handles []uint32
-	cache   bool
-}
-
-func (r *batchReadRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
+func readRequest(handles []uint32, cache bool) *syncio.ReadRequest {
 	source := binding.DataSourceDevice
-	if r.cache {
+	if cache {
 		source = binding.DataSourceCache
 	}
-	return (&syncio.ReadRequest{This: orpcThis(), Source: source, Server: r.handles}).MarshalNDR(
-		ctx,
-		w,
-	)
+	return &syncio.ReadRequest{This: orpcThis(), Source: source, Server: handles}
 }
 
 type batchReadResponse struct {
 	count   int
-	states  []readOneResponse
+	states  []*binding.ItemState
 	errors  []int32
 	hresult int32
 }
@@ -101,22 +82,12 @@ func (r *batchReadResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) erro
 	if err := response.UnmarshalNDR(ctx, bindingsReader{Reader: w, count: r.count}); err != nil {
 		return err
 	}
-	if response.ItemValues != nil {
-		r.states = make([]readOneResponse, len(response.ItemValues))
-		for i, state := range response.ItemValues {
-			if state == nil || state.Timestamp == nil {
-				return errors.New("Read: missing item state or timestamp")
-			}
-			r.states[i] = readOneResponse{
-				client:   state.Client,
-				timeLow:  state.Timestamp.LowDateTime,
-				timeHigh: state.Timestamp.HighDateTime,
-				quality:  state.Quality,
-				variant:  state.DataValue,
-			}
+	for _, state := range response.ItemValues {
+		if state == nil || state.Timestamp == nil {
+			return errors.New("Read: missing item state or timestamp")
 		}
 	}
-	r.errors, r.hresult = response.Errors, response.Return
+	r.states, r.errors, r.hresult = response.ItemValues, response.Errors, response.Return
 	return nil
 }
 
@@ -131,11 +102,11 @@ func (r *batchReadResponse) check() error {
 }
 
 func (r *batchReadResponse) result(i int, id string) ReadResult {
-	state := r.states[i]
-	state.hasState = true
-	state.hasError = true
-	state.itemError = r.errors[i]
-	value, err := state.result(id)
+	var state *binding.ItemState
+	if len(r.states) > 0 {
+		state = r.states[i]
+	}
+	value, err := readItemResult(id, state, r.errors[i])
 	if err != nil {
 		return ReadResult{ItemID: id, Error: err}
 	}
@@ -173,34 +144,11 @@ func (r *batchWriteResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) err
 	return nil
 }
 
-type groupStateRequest struct {
-	active bool
-}
-
-// SetActive changes only the active flag; all other properties remain unchanged.
-func (r *groupStateRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
-	request := &statemgt.SetStateRequest{
-		This:   orpcThis(),
-		Active: r.active,
-		NullMask: statemgt.SetStateNullMaskRequestedUpdateRate |
-			statemgt.SetStateNullMaskPercentDeadband |
-			statemgt.SetStateNullMaskTimeBias |
-			statemgt.SetStateNullMaskLCID |
-			statemgt.SetStateNullMaskClientGroup,
+// SetActive changes only the active flag. Explicit false must have a non-null pointer.
+func setStateRequest(active bool) *statemgt.SetStateRequest {
+	return &statemgt.SetStateRequest{
+		This:     orpcThis(),
+		Active:   active,
+		NullMask: statemgt.SetStateNullMaskRequestAll.Unset(statemgt.SetStateNullMaskActive),
 	}
-	return request.MarshalNDR(ctx, w)
-}
-
-type groupStateResponse struct {
-	rate    uint32
-	hresult int32
-}
-
-func (r *groupStateResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) error {
-	response := &statemgt.SetStateResponse{}
-	if err := response.UnmarshalNDR(ctx, w); err != nil {
-		return err
-	}
-	r.rate, r.hresult = response.RevisedUpdateRate, response.Return
-	return nil
 }

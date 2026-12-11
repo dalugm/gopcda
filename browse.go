@@ -245,7 +245,7 @@ func (c *dcomConn) changeBrowsePosition(
 	resp := &iopcbrowse.ChangeBrowsePositionResponse{}
 	if err := conn.Invoke(
 		ctx,
-		&opcOp{rpcMethod: req, req: req, resp: resp},
+		newOPCOp(req, resp),
 		dcom.WithIPID(ipid),
 	); err != nil {
 		// The remote move may still execute after a subsequent absolute move.
@@ -283,7 +283,7 @@ func qualifiedBrowseIDs(
 		resp := &iopcbrowse.GetItemIDResponse{}
 		if err := conn.Invoke(
 			ctx,
-			&opcOp{rpcMethod: req, req: req, resp: resp},
+			newOPCOp(req, resp),
 			dcom.WithIPID(ipid),
 		); err != nil {
 			return nil, fmt.Errorf("GetItemID %q: %w", name, err)
@@ -324,7 +324,7 @@ func queryOrganization(
 	resp := &iopcbrowse.QueryOrganizationResponse{}
 	if err := conn.Invoke(
 		ctx,
-		&opcOp{rpcMethod: req, req: req, resp: resp},
+		newOPCOp(req, resp),
 		dcom.WithIPID(ipid),
 	); err != nil {
 		return "", fmt.Errorf("QueryOrganization: %w", err)
@@ -370,26 +370,22 @@ func (c *dcomConn) enumerateItemIDs(
 		BrowseFilterType: query.kind,
 		FilterCriteria:   query.filter,
 	}
-	browse := &browseIDsResponse{}
+	browse := &iopcbrowse.BrowseOPCItemIDsResponse{}
 	if err := browseConn.Invoke(
 		ctx,
-		&opcOp{
-			rpcMethod: request,
-			req:       request,
-			resp:      browse,
-		},
+		newOPCOp(request, browse),
 		dcom.WithIPID(ipid),
 	); err != nil {
 		return nil, fmt.Errorf("request browse enumerator (BrowseOPCItemIDs): %w", err)
 	}
-	if browse.hresult != 0 && browse.hresult != sFalse {
-		return nil, hresultError("BrowseOPCItemIDs", "", browse.hresult)
+	if browse.Return != 0 && browse.Return != sFalse {
+		return nil, hresultError("BrowseOPCItemIDs", "", browse.Return)
 	}
 	// S_FALSE means no matches; some servers omit the empty enumerator.
-	if browse.hresult == sFalse && browse.pointer == nil {
+	if browse.Return == sFalse && browse.IEnumString == nil {
 		return []string{}, nil
 	}
-	std, err := decodeStandardReference(browse.pointer, enumStringIID)
+	std, err := decodeStandardReference(browse.IEnumString.InterfacePointer(), enumStringIID)
 	if err != nil {
 		return nil, fmt.Errorf("browse enumerator: %w", err)
 	}
@@ -399,7 +395,7 @@ func (c *dcomConn) enumerateItemIDs(
 		)
 	}
 	*refs = append(*refs, remoteReference(std))
-	if browse.hresult == sFalse {
+	if browse.Return == sFalse {
 		return []string{}, nil
 	}
 	if std.Flags&sorfNoPing == 0 {
@@ -423,11 +419,7 @@ func (c *dcomConn) enumerateItemIDs(
 		r := &enumNextResponse{requested: count}
 		err := enumConn.Invoke(
 			ctx,
-			&opcOp{
-				rpcMethod: request,
-				req:       request,
-				resp:      r,
-			},
+			newOPCOp(request, r),
 			dcom.WithIPID(std.IPID),
 		)
 		return r, err

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/oiweiwei/go-msrpc/ndr"
+	browse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
 )
 
 // IEnumString::RemoteNext uses a conformant-varying pointer array:
@@ -147,25 +148,28 @@ func TestBrowseEnumeratorReference(t *testing.T) {
 	binary.LittleEndian.PutUint32(b[12:], 72)
 	binary.LittleEndian.PutUint32(b[16:], 72)
 	copy(b[20:], obj)
-	var r browseIDsResponse
+	var r browse.BrowseOPCItemIDsResponse
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	std, err := decodeStandardReference(r.pointer, enumStringIID)
+	std, err := decodeStandardReference(r.IEnumString.InterfacePointer(), enumStringIID)
 	if err != nil || std.OXID != 7 || std.IPID.Data1 != 1 {
 		t.Fatalf("%+v %v", std, err)
 	}
-	if _, err := decodeStandardReference(r.pointer, browseIID); err == nil {
+	if _, err := decodeStandardReference(r.IEnumString.InterfacePointer(), browseIID); err == nil {
 		t.Fatal("accepted incorrect IID")
 	}
 	for n := range b {
-		var r browseIDsResponse
+		var r browse.BrowseOPCItemIDsResponse
 		if err := ndr.Unmarshal(b[:n], &r); err == nil {
 			t.Fatalf("accepted truncated pointer response %d", n)
 		}
 	}
-	r.pointer.Data[0] = 0
-	if _, err := decodeStandardReference(r.pointer, enumStringIID); err == nil {
+	r.IEnumString.Data[0] = 0
+	if _, err := decodeStandardReference(
+		r.IEnumString.InterfacePointer(),
+		enumStringIID,
+	); err == nil {
 		t.Fatal("accepted invalid OBJREF")
 	}
 }

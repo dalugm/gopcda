@@ -10,10 +10,11 @@ import (
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dtyp"
+	iopcserverlist "github.com/oiweiwei/go-opcda/opc/opccomn/iopcserverlist/v0"
 	"github.com/oiweiwei/go-opcda/opc/opcenum/opcenumlib"
 )
 
-var opcEnumCLSID = opcenumlib.OPCServerListClassID.GUID().UUID().String()
+var opcEnumCLSID = opcenumlib.OPCServerListClassID.String()
 
 // The generated ServerListIID identifies IOPCServerList. OPCEnum resolution uses IOPCServerList2.
 var opcServerList2IID = (*dcom.IID)(
@@ -36,7 +37,7 @@ func ResolveProgID(ctx context.Context, cfg ServerConfig, progID string) (string
 
 type progIDConnection interface {
 	lookupProgID(context.Context, string) (string, error)
-	closeResolver(context.Context) error
+	closeContext(context.Context) error
 }
 
 func resolveProgID(
@@ -63,7 +64,7 @@ func resolveProgID(
 	defer func() {
 		cleanup, cancel := cleanupContext()
 		defer cancel()
-		retErr = errors.Join(retErr, conn.closeResolver(cleanup))
+		retErr = errors.Join(retErr, conn.closeContext(cleanup))
 		if retErr != nil {
 			clsid = ""
 		}
@@ -75,20 +76,12 @@ func (c *dcomConn) lookupProgID(ctx context.Context, progID string) (string, err
 	req := &progIDRequest{}
 	req.This = orpcThis()
 	req.ProgrammaticID = progID
-	resp := &progIDResponse{}
-	op := &opcOp{
-		rpcMethod: req,
-		req:       req,
-		resp:      resp,
-	}
+	resp := &iopcserverlist.ClassIDFromProgrammaticIDResponse{}
+	op := newOPCOp(req, resp)
 	if err := c.serverConn.Invoke(ctx, op, dcom.WithIPID(c.serverIPID)); err != nil {
 		return "", fmt.Errorf("OPCEnum CLSIDFromProgID %q: %w", progID, err)
 	}
-	return resp.result(progID)
-}
-
-func (c *dcomConn) closeResolver(ctx context.Context) error {
-	return c.closeContext(ctx)
+	return resolvedCLSID(progID, resp)
 }
 
 func resolveServerConfig(

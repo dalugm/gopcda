@@ -55,23 +55,23 @@ func TestBindingsReadLengthCountedBSTR(t *testing.T) {
 		for _, word := range []uint32{0x30000, 1, 0, 0} {
 			wire = binary.LittleEndian.AppendUint32(wire, word)
 		}
-		var response readOneResponse
+		response := batchReadResponse{count: 1}
 		if err := ndr.Unmarshal(wire, &response); err != nil {
 			t.Fatalf("%q: %v", text, err)
 		}
-		result, err := response.result("A")
+		result, err := response.singleResult("A")
 		if err != nil || result.Value != text || result.Quality != 0xc0 ||
 			result.SourceTimestampMs != 0 {
 			t.Fatalf("%q: result=%+v err=%v", text, result, err)
 		}
 		for n := range len(wire) {
-			if err := ndr.Unmarshal(wire[:n], &readOneResponse{}); err == nil {
+			if err := ndr.Unmarshal(wire[:n], &batchReadResponse{count: 1}); err == nil {
 				t.Fatalf("%q: accepted truncation %d", text, n)
 			}
 		}
 		broken := append([]byte(nil), wire...)
 		binary.LittleEndian.PutUint32(broken[68:], 0xfffffffe)
-		if err := ndr.Unmarshal(broken, &readOneResponse{}); err == nil {
+		if err := ndr.Unmarshal(broken, &batchReadResponse{count: 1}); err == nil {
 			t.Fatal("accepted invalid BSTR byte count")
 		}
 	}
@@ -79,7 +79,7 @@ func TestBindingsReadLengthCountedBSTR(t *testing.T) {
 
 func TestBindingsAddUnicodeItem(t *testing.T) {
 	const id = "A\U0001f680\u00e9"
-	wire, err := ndr.Marshal(&addOneRequest{id: id})
+	wire, err := ndr.Marshal(addOneRequest(id))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestBindingsAddUnicodeItem(t *testing.T) {
 }
 
 func TestGroupStatePreservesUnspecifiedFields(t *testing.T) {
-	wire, err := ndr.Marshal(&groupStateRequest{active: false})
+	wire, err := ndr.Marshal(setStateRequest(false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,11 +125,11 @@ func TestBindingsRejectMismatchedBlobCount(t *testing.T) {
 	put(40, 0x12345678)
 	put(44, 0x20008)
 	put(48, 1)
-	if err := ndr.Unmarshal(wire, &addOneResponse{}); err != nil {
+	if err := ndr.Unmarshal(wire, &batchAddResponse{count: 1}); err != nil {
 		t.Fatal(err)
 	}
 	put(36, 0)
-	if err := ndr.Unmarshal(wire, &addOneResponse{}); err == nil {
+	if err := ndr.Unmarshal(wire, &batchAddResponse{count: 1}); err == nil {
 		t.Fatal("accepted zero conformant blob count with nonzero dwBlobSize")
 	}
 }

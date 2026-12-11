@@ -20,6 +20,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	"github.com/oiweiwei/go-msrpc/msrpc/erref/hresult"
+	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
 
@@ -70,7 +71,7 @@ func (w *recoveryRPC) Invoke(
 			}
 		}
 	case *batchRemoveResponse:
-		r.errors = make([]int32, len(call.req.(*batchRemoveRequest).handles))
+		r.errors = make([]int32, len(call.req.(*itemmgt.RemoveItemsRequest).Server))
 	}
 	return nil
 }

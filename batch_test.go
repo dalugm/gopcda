@@ -8,7 +8,10 @@ import (
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
+	"github.com/oiweiwei/go-msrpc/msrpc/dtyp"
 	"github.com/oiweiwei/go-msrpc/ndr"
+	binding "github.com/oiweiwei/go-opcda/opc/opcda"
+	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 func TestBatchReadDeferredVariants(t *testing.T) {
@@ -105,7 +108,7 @@ func BenchmarkReadGroup1000(b *testing.B) {
 	c, g, _ := testPersistent()
 	response := batchReadResponse{
 		count:  count,
-		states: make([]readOneResponse, count),
+		states: make([]*binding.ItemState, count),
 		errors: make([]int32, count),
 	}
 	v, err := writeVariant(float32(42))
@@ -115,7 +118,12 @@ func BenchmarkReadGroup1000(b *testing.B) {
 	for i := range count {
 		handle := uint32(i + 1)
 		g.items["tag"+strconv.Itoa(i)] = registeredItem{handle: handle, client: handle}
-		response.states[i] = readOneResponse{variant: v, quality: 0xc0, client: handle}
+		response.states[i] = &binding.ItemState{
+			DataValue: v,
+			Quality:   0xc0,
+			Client:    handle,
+			Timestamp: &dtyp.Filetime{},
+		}
 	}
 	g.syncConn = &decodedReadConn{response: response}
 	ctx := b.Context()
@@ -127,6 +135,75 @@ func BenchmarkReadGroup1000(b *testing.B) {
 		out, err := c.readGroup(ctx, 1, true)
 		if err != nil || len(out) != count || out[0].Value != float32(42) {
 			b.Fatalf("read %d items: %v", len(out), err)
+		}
+	}
+}
+
+func BenchmarkAddItemsCached1000(b *testing.B) {
+	c, g, wire := testPersistent()
+	ids := make([]string, 1000)
+	for i := range ids {
+		ids[i] = "tag" + strconv.Itoa(i)
+		g.items[ids[i]] = registeredItem{handle: uint32(i + 1)}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		items, err := c.addItems(b.Context(), 1, ids)
+		if err != nil || len(items) != len(ids) || items[len(ids)-1].ServerHandle != len(ids) {
+			b.Fatalf("cached registration: %d items, %v", len(items), err)
+		}
+	}
+	if wire.calls.Load() != 0 {
+		b.Fatal("registered cached items again")
+	}
+}
+
+func BenchmarkMarshalAddItems1000(b *testing.B) {
+	const count = 1000
+	req := &batchAddRequest{ids: make([]string, count), clients: make([]uint32, count)}
+	for i := range count {
+		req.ids[i] = "Zone.\u03a9\U0001f680." + strconv.Itoa(i)
+		req.clients[i] = uint32(i + 1)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := ndr.Marshal(req); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkDecodeRead1000(b *testing.B) {
+	const count = 1000
+	states := make([]*binding.ItemState, count)
+	for i := range states {
+		v, err := writeVariant(float32(i))
+		if err != nil {
+			b.Fatal(err)
+		}
+		states[i] = &binding.ItemState{Client: uint32(i + 1), Quality: 0xc0, DataValue: v}
+	}
+	wire, err := ndr.Marshal(&syncio.ReadResponse{
+		Count: count, ItemValues: states, Errors: make([]int32, count),
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	out := make([]ReadResult, count)
+	b.ReportAllocs()
+	for b.Loop() {
+		response := &batchReadResponse{count: count}
+		if err := ndr.Unmarshal(wire, response); err != nil {
+			b.Fatal(err)
+		}
+		if err := response.check(); err != nil {
+			b.Fatal(err)
+		}
+		for i := range out {
+			out[i] = response.result(i, "A")
+		}
+		if out[count-1].Value != float32(count-1) {
+			b.Fatal(out[count-1])
 		}
 	}
 }

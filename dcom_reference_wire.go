@@ -25,8 +25,7 @@ func decodeStandardReference(
 		return nil, errors.New("unexpected OBJREF signature, type or IID")
 	}
 	ref, ok := obj.ObjectReference.GetValue().(*dcom.ObjectReferenceStandard)
-	if !ok || ref == nil || ref.Std == nil || ref.Std.IPID == nil ||
-		ref.Std.IPID.UUID().Equals(&uuid.UUID{}) {
+	if !ok || ref == nil || ref.Std == nil || ref.Std.IPID.GUID().IsZero() {
 		return nil, errors.New("missing standard IPID")
 	}
 	return ref.Std, nil
