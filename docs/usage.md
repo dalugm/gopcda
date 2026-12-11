@@ -356,7 +356,10 @@ VARIANT. Use `ElementType: opcda.VTVariant` and `Variant` elements for mixed val
 MS-OAUT does not permit a native DECIMAL SAFEARRAY. Nested arrays are represented
 inside VARIANT elements. Nil bounds and nil values together denote a null array;
 a dimension with count zero denotes an empty array. Limits are 32 dimensions,
-1,048,576 elements per array and 32 nesting levels. COM objects and custom records
+1,048,576 elements per array and 32 VARIANT levels, including the outermost
+value. A `VT_VARIANT | VT_BYREF` target and each VARIANT array element count as
+one further level. Typed array elements and scalar BYREF pointers stay at the
+current level. COM objects and custom records
 are not exposed or written: known payloads are consumed and reported as per-item
 unsupported-value errors, preserving valid siblings and server HRESULTs.
 Malformed or unknown wire encodings can fail the containing RPC.

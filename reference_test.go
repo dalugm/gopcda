@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -165,13 +167,38 @@ func TestBYREFNumericUpstreamInteroperability(t *testing.T) {
 	}
 }
 
-func TestVariantNestingRejected(t *testing.T) {
-	value := Variant{Type: 3, Value: int32(1)}
-	for range 40 {
-		value = Variant{Type: 0x400c, Value: value}
-	}
-	if _, err := writeVariant(value); err == nil {
-		t.Fatal("accepted excessive nesting")
+func TestVariantNestingBoundary(t *testing.T) {
+	scalar := Variant{Type: VTByRef | VTI4, Value: int32(1)}
+	for _, tt := range []struct {
+		name   string
+		leaf   Variant
+		levels int
+	}{
+		{"byref_scalar", scalar, 1},
+		{"typed_array", Variant{Type: VTArray | VTI4, Value: Array{
+			ElementType: VTI4, Bounds: []ArrayBound{{Count: 1}}, Values: []any{int32(1)},
+		}}, 1},
+		{"variant_array", Variant{Type: VTArray | VTVariant, Value: Array{
+			ElementType: VTVariant, Bounds: []ArrayBound{{Count: 1}}, Values: []any{scalar},
+		}}, 2},
+	} {
+		for _, levels := range []int{31, 32, 33} {
+			t.Run(fmt.Sprintf("%s/%d", tt.name, levels), func(t *testing.T) {
+				value := tt.leaf
+				for range levels - tt.levels {
+					value = Variant{Type: VTByRef | VTVariant, Value: value}
+				}
+				if levels == 33 {
+					if _, err := writeVariant(value); !errors.Is(err, errVariantNesting) {
+						t.Fatalf("expected the nesting limit, got %v", err)
+					}
+					return
+				}
+				if got := valueRoundTrip(t, value); !reflect.DeepEqual(got, value) {
+					t.Fatalf("round trip changed the %d-level value", levels)
+				}
+			})
+		}
 	}
 }
 
@@ -181,7 +208,7 @@ func TestWireNestingRejected(t *testing.T) {
 		VT:       3,
 		VarUnion: &oaut.Variant_VarUnion{Value: &oaut.Variant_VarUnion_Long{Long: 1}},
 	}
-	for range 40 {
+	for range 32 { // With the scalar leaf, this is one level beyond the limit.
 		v = &oaut.Variant{
 			Size: 4,
 			VT:   0x400c,
@@ -189,6 +216,9 @@ func TestWireNestingRejected(t *testing.T) {
 				Value: &oaut.Variant_VarUnion_VariantPtr{VariantPtr: v},
 			},
 		}
+	}
+	if _, err := scalarValue(v); !errors.Is(err, errVariantNesting) {
+		t.Fatalf("expected the nesting limit for the decoded value, got %v", err)
 	}
 	// The unbounded generated encoder supplies an independently nested input.
 	wire, err := ndr.Marshal(v)

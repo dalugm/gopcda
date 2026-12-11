@@ -12,13 +12,18 @@ import (
 	"github.com/oiweiwei/go-msrpc/ndr"
 )
 
+// Depth counts enclosing wire VARIANTs. A scalar or typed array occupies one level.
+const maxVariantLevels = 32
+
+var errVariantNesting = fmt.Errorf("VARIANT nesting exceeds %d", maxVariantLevels)
+
 func writeVariant(value any) (*oaut.Variant, error) {
 	return writeVariantDepth(value, 0)
 }
 
 func writeVariantDepth(value any, depth int) (*oaut.Variant, error) {
-	if depth > 32 {
-		return nil, errors.New("VARIANT nesting exceeds 32")
+	if depth >= maxVariantLevels {
+		return nil, errVariantNesting
 	}
 	v := &oaut.Variant{Size: 3, VarUnion: &oaut.Variant_VarUnion{}}
 	switch x := value.(type) {
@@ -110,8 +115,8 @@ func scalarValue(v *oaut.Variant) (any, error) {
 }
 
 func scalarValueDepth(v *oaut.Variant, depth int) (any, error) {
-	if depth > 32 {
-		return nil, errors.New("VARIANT nesting exceeds 32")
+	if depth >= maxVariantLevels {
+		return nil, errVariantNesting
 	}
 	if v == nil || v.VarUnion == nil {
 		return nil, errors.New("missing VARIANT value")
@@ -130,7 +135,7 @@ func scalarValueDepth(v *oaut.Variant, depth int) (any, error) {
 			}
 			return Variant{Type: v.VT, Value: value}, err
 		}
-		value, err := scalarValueDepth(&base, depth+1)
+		value, err := scalarValueDepth(&base, depth)
 		return Variant{Type: v.VT, Value: value}, err
 	}
 	if v.VT&VTArray != 0 {
@@ -138,7 +143,7 @@ func scalarValueDepth(v *oaut.Variant, depth int) (any, error) {
 		if !ok {
 			return nil, errors.New("invalid SAFEARRAY")
 		}
-		return readArray(a, v.VT&^VTArray, depth+1)
+		return readArray(a, v.VT&^VTArray, depth)
 	}
 	switch v.VT {
 	case VTEmpty, VTNull:

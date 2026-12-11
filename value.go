@@ -79,7 +79,7 @@ func writeExtendedValue(value any, depth int) (*oaut.Variant, error) {
 	v := &oaut.Variant{Size: 3, VarUnion: &oaut.Variant_VarUnion{}}
 	switch x := value.(type) {
 	case Array:
-		a, err := writeArray(x, depth+1)
+		a, err := writeArray(x, depth)
 		if err != nil {
 			return nil, err
 		}
@@ -134,7 +134,7 @@ func writeExtendedValue(value any, depth int) (*oaut.Variant, error) {
 			if base == VTEmpty || base == VTNull {
 				return nil, errors.New("EMPTY/NULL cannot be BYREF")
 			}
-			inner, err := writeVariantDepth(Variant{Type: base, Value: x.Value}, depth+1)
+			inner, err := writeVariantDepth(Variant{Type: base, Value: x.Value}, depth)
 			if err != nil {
 				return nil, err
 			}
@@ -162,11 +162,16 @@ func writeExtendedValue(value any, depth int) (*oaut.Variant, error) {
 			v.VT = VTUint
 			v.VarUnion.Value = &oaut.Variant_VarUnion_Uint{Uint: n}
 		default:
-			if _, nested := x.Value.(Variant); nested {
+			switch payload := x.Value.(type) {
+			case Variant:
 				return nil, errors.New("nested scalar VARIANT is invalid")
+			case Array:
+				if vt := VTArray | payload.ElementType; x.Type != vt {
+					return nil, fmt.Errorf("value type 0x%04x does not match 0x%04x", vt, x.Type)
+				}
 			}
 			var err error
-			v, err = writeVariantDepth(x.Value, depth+1)
+			v, err = writeVariantDepth(x.Value, depth)
 			if err != nil {
 				return nil, err
 			}

@@ -15,8 +15,8 @@ type variantDepthKey struct{}
 
 func variantContext(ctx context.Context) (context.Context, error) {
 	depth, _ := ctx.Value(variantDepthKey{}).(int)
-	if depth >= 32 {
-		return nil, errors.New("VARIANT nesting exceeds 32")
+	if depth >= maxVariantLevels {
+		return nil, errVariantNesting
 	}
 	ctx = context.WithValue(ctx, variantDepthKey{}, depth+1)
 	// A containing SAFEARRAY's conformant dimensions do not apply to its elements.

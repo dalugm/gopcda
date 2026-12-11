@@ -27,6 +27,7 @@
   clamped writes in its JSON confirmation.
 - Group cleanup accepts `OPC_S_INUSE` as confirmation that the server has
   marked the group for deletion and skips a second removal during teardown.
+- Fixed writes of nested BYREF values and arrays at the 32-level VARIANT limit.
 
 ## v0.4.0 (2026-12-11)
 

@@ -116,7 +116,7 @@ func writeArray(a Array, depth int) (*oaut.SafeArray, error) {
 	var variants []*oaut.Variant
 	for i, value := range a.Values {
 		if a.ElementType == VTVariant {
-			v, e := writeVariantDepth(value, depth)
+			v, e := writeVariantDepth(value, depth+1)
 			if e != nil {
 				return nil, fmt.Errorf("SAFEARRAY element %d: %w", i, e)
 			}
@@ -306,7 +306,7 @@ func readArray(a *oaut.SafeArray, vt uint16, depth int) (Array, error) {
 		}
 		size = p.Size
 		for i, v := range p.Variant {
-			value, e := scalarValueDepth(v, depth)
+			value, e := scalarValueDepth(v, depth+1)
 			if e != nil {
 				return result, fmt.Errorf("SAFEARRAY element %d: %w", i, e)
 			}
