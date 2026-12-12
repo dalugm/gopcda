@@ -13,17 +13,11 @@ import (
 )
 
 func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*Item, error) {
-	g, err := c.getGroup(groupID)
+	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
 		return nil, err
 	}
-	if err := g.acquire(ctx); err != nil {
-		return nil, err
-	}
 	defer g.release()
-	if err := c.keepaliveError(); err != nil {
-		return nil, err
-	}
 	out := make([]*Item, len(ids))
 	pending := []string{}
 	positions := map[string][]int{}
@@ -107,11 +101,8 @@ func (c *dcomConn) read(
 	ids []string,
 	cache bool,
 ) ([]ReadResult, error) {
-	g, err := c.getGroup(groupID)
+	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
-		return nil, err
-	}
-	if err := g.acquire(ctx); err != nil {
 		return nil, err
 	}
 	defer g.release()
@@ -123,11 +114,8 @@ func (c *dcomConn) readGroup(
 	groupID int,
 	cache bool,
 ) ([]ReadResult, error) {
-	g, err := c.getGroup(groupID)
+	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
-		return nil, err
-	}
-	if err := g.acquire(ctx); err != nil {
 		return nil, err
 	}
 	defer g.release()
@@ -150,9 +138,6 @@ func (c *dcomConn) readLocked(
 	ids []string,
 	cache bool,
 ) ([]ReadResult, error) {
-	if err := c.keepaliveError(); err != nil {
-		return nil, err
-	}
 	out := make([]ReadResult, len(ids))
 	observed := make([]bool, len(ids))
 	positions := make([]int, 0, len(ids))
@@ -205,17 +190,11 @@ func (c *dcomConn) write(
 	groupID int,
 	values map[string]any,
 ) (map[string]ItemWriteResult, error) {
-	g, err := c.getGroup(groupID)
+	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
 		return unattemptedWrites(values, err), err
 	}
-	if err := g.acquire(ctx); err != nil {
-		return unattemptedWrites(values, err), err
-	}
 	defer g.release()
-	if err := c.keepaliveError(); err != nil {
-		return unattemptedWrites(values, err), err
-	}
 	ids := make([]string, 0, len(values))
 	for id := range values {
 		ids = append(ids, id)

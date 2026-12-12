@@ -82,27 +82,30 @@ func groupCall[T any](
 	ctx context.Context,
 	g *Group,
 	removing bool,
-	call func(connection, int) (T, error),
+	call func(context.Context, connection, int) (T, error),
 ) (T, error) {
+	var zero T
+	ctx, done, err := g.server.beginOperation(ctx)
+	if err != nil {
+		return zero, err
+	}
+	defer done()
 	reg := g.registration
 	if reg == nil {
-		return call(g.server.conn, g.id)
+		return call(ctx, g.server.conn, g.id)
 	}
 	if err := reg.gate.acquire(ctx); err != nil {
-		var zero T
 		return zero, err
 	}
 	defer reg.gate.release()
 	if reg.removed {
-		var zero T
 		return zero, ErrGroupClosed
 	}
-	return serverCall(ctx, g.server, func(c connection) (T, error) {
+	return sessionCall(ctx, g.server, func(ctx context.Context, c connection) (T, error) {
 		if reg.restoreErr != nil && !removing {
-			var zero T
 			return zero, reg.restoreErr
 		}
-		return call(c, reg.id)
+		return call(ctx, c, reg.id)
 	})
 }
 

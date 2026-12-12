@@ -42,18 +42,14 @@ type Item struct {
 // AccessRights describes server-advertised capabilities, not an authorization
 // guarantee. Read and Write responses determine whether an operation succeeds.
 func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error) {
-	ctx, done := g.server.operationContext(ctx)
-	defer done()
-	if err := g.server.operationError(ctx); err != nil {
-		return nil, fmt.Errorf("opcda: add items to group %q: %w", g.name, err)
-	}
-	items, err := groupCall(ctx, g, false, func(c connection, id int) ([]*Item, error) {
+	add := func(ctx context.Context, c connection, id int) ([]*Item, error) {
 		items, err := c.addItems(ctx, id, itemIDs)
 		if reg := g.registration; reg != nil {
 			reg.remember(items)
 		}
 		return items, err
-	})
+	}
+	items, err := groupCall(ctx, g, false, add)
 	if err != nil {
 		return items, fmt.Errorf("opcda: add items to group %q: %w", g.name, err)
 	}
@@ -72,20 +68,17 @@ func (g *Group) RevisedUpdateRate() time.Duration {
 // Results follow registration order. Like ReadItems, it preserves observations
 // from completed batches alongside a later operation error.
 func (g *Group) Read(ctx context.Context, source ReadSource) ([]ReadResult, error) {
-	ctx, done := g.server.operationContext(ctx)
-	defer done()
-	if err := g.server.operationError(ctx); err != nil {
-		return nil, fmt.Errorf("opcda: read group %q: %w", g.name, err)
-	}
 	if err := source.validate(); err != nil {
+		err = g.server.operationError(ctx, err)
 		return nil, fmt.Errorf("opcda: read group %q: %w", g.name, err)
 	}
-	results, err := groupCall(ctx, g, false, func(c connection, id int) ([]ReadResult, error) {
+	read := func(ctx context.Context, c connection, id int) ([]ReadResult, error) {
 		if reg := g.registration; reg != nil {
 			return reg.read(ctx, c, reg.ids, source == SourceCache)
 		}
 		return c.readGroup(ctx, id, source == SourceCache)
-	})
+	}
+	results, err := groupCall(ctx, g, false, read)
 	if err != nil {
 		return results, fmt.Errorf("opcda: read group %q: %w", g.name, err)
 	}
@@ -100,20 +93,17 @@ func (g *Group) ReadItems(
 	itemIDs []string,
 	source ReadSource,
 ) ([]ReadResult, error) {
-	ctx, done := g.server.operationContext(ctx)
-	defer done()
-	if err := g.server.operationError(ctx); err != nil {
-		return nil, fmt.Errorf("opcda: read items from group %q: %w", g.name, err)
-	}
 	if err := source.validate(); err != nil {
+		err = g.server.operationError(ctx, err)
 		return nil, fmt.Errorf("opcda: read items from group %q: %w", g.name, err)
 	}
-	results, err := groupCall(ctx, g, false, func(c connection, id int) ([]ReadResult, error) {
+	read := func(ctx context.Context, c connection, id int) ([]ReadResult, error) {
 		if reg := g.registration; reg != nil {
 			return reg.read(ctx, c, itemIDs, source == SourceCache)
 		}
 		return c.read(ctx, id, itemIDs, source == SourceCache)
-	})
+	}
+	results, err := groupCall(ctx, g, false, read)
 	if err != nil {
 		return results, fmt.Errorf("opcda: read items from group %q: %w", g.name, err)
 	}
@@ -144,30 +134,20 @@ func (g *Group) WriteWithResults(
 	ctx context.Context,
 	values map[string]any,
 ) (map[string]ItemWriteResult, error) {
-	ctx, done := g.server.operationContext(ctx)
-	defer done()
-	if err := g.server.operationError(ctx); err != nil {
-		results := unattemptedWrites(values, err)
-		return results, fmt.Errorf("opcda: write to group %q: %w", g.name, err)
-	}
-	results, err := groupCall(
-		ctx,
-		g,
-		false,
-		func(c connection, id int) (map[string]ItemWriteResult, error) {
-			out, err := c.write(ctx, id, values)
-			if reg := g.registration; reg != nil {
-				for id, outcome := range out {
-					if cause := reg.items[id]; cause != nil &&
-						errors.Is(outcome.Error, ErrItemNotRegistered) {
-						outcome.Error = errors.Join(outcome.Error, cause)
-						out[id] = outcome
-					}
+	write := func(ctx context.Context, c connection, id int) (map[string]ItemWriteResult, error) {
+		out, err := c.write(ctx, id, values)
+		if reg := g.registration; reg != nil {
+			for id, outcome := range out {
+				if cause := reg.items[id]; cause != nil &&
+					errors.Is(outcome.Error, ErrItemNotRegistered) {
+					outcome.Error = errors.Join(outcome.Error, cause)
+					out[id] = outcome
 				}
 			}
-			return out, err
-		},
-	)
+		}
+		return out, err
+	}
+	results, err := groupCall(ctx, g, false, write)
 	if err != nil {
 		if results == nil {
 			results = unattemptedWrites(values, err)
@@ -180,18 +160,14 @@ func (g *Group) WriteWithResults(
 // SetActive activates or deactivates the group without changing its update rate
 // or deadband.
 func (g *Group) SetActive(ctx context.Context, active bool) error {
-	ctx, done := g.server.operationContext(ctx)
-	defer done()
-	if err := g.server.operationError(ctx); err != nil {
-		return fmt.Errorf("opcda: set group %q active=%v: %w", g.name, active, err)
-	}
-	_, err := groupCall(ctx, g, false, func(c connection, id int) (struct{}, error) {
+	setActive := func(ctx context.Context, c connection, id int) (struct{}, error) {
 		err := c.setGroupActive(ctx, id, active)
 		if err == nil && g.registration != nil {
 			g.registration.active = active
 		}
 		return struct{}{}, err
-	})
+	}
+	_, err := groupCall(ctx, g, false, setActive)
 	if err != nil {
 		return fmt.Errorf("opcda: set group %q active=%v: %w", g.name, active, err)
 	}
@@ -200,12 +176,7 @@ func (g *Group) SetActive(ctx context.Context, active bool) error {
 
 // Remove removes the group from the server.
 func (g *Group) Remove(ctx context.Context) error {
-	ctx, done := g.server.operationContext(ctx)
-	defer done()
-	if err := g.server.operationError(ctx); err != nil {
-		return fmt.Errorf("opcda: remove group %q: %w", g.name, err)
-	}
-	_, err := groupCall(ctx, g, true, func(c connection, id int) (struct{}, error) {
+	remove := func(ctx context.Context, c connection, id int) (struct{}, error) {
 		if err := ctx.Err(); err != nil {
 			return struct{}{}, err
 		}
@@ -218,7 +189,8 @@ func (g *Group) Remove(ctx context.Context) error {
 			g.server.recovery.forget(reg)
 		}
 		return struct{}{}, err
-	})
+	}
+	_, err := groupCall(ctx, g, true, remove)
 	if err != nil {
 		return fmt.Errorf("opcda: remove group %q: %w", g.name, err)
 	}
@@ -231,19 +203,14 @@ func (g *Group) Remove(ctx context.Context) error {
 // earlier successful removals remain visible, but unconfirmed registrations are
 // retained: close the group/session before reuse because remote state is uncertain.
 func (g *Group) RemoveItems(ctx context.Context, itemIDs []string) (map[string]error, error) {
-	ctx, done := g.server.operationContext(ctx)
-	defer done()
-	if err := g.server.operationError(ctx); err != nil {
-		results := removalErrors(itemIDs, err)
-		return results, fmt.Errorf("opcda: remove items from group %q: %w", g.name, err)
-	}
-	results, err := groupCall(ctx, g, false, func(c connection, id int) (map[string]error, error) {
+	remove := func(ctx context.Context, c connection, id int) (map[string]error, error) {
 		out, err := c.removeItems(ctx, id, itemIDs)
 		if reg := g.registration; reg != nil {
 			reg.forgetItems(out)
 		}
 		return out, err
-	})
+	}
+	results, err := groupCall(ctx, g, false, remove)
 	if err != nil {
 		if results == nil {
 			results = removalErrors(itemIDs, err)

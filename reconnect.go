@@ -105,14 +105,14 @@ func (r *sessionRecovery) invalidate(g *sessionGeneration) {
 	}
 }
 
-func serverCall[T any](
+func sessionCall[T any](
 	ctx context.Context,
 	s *Server,
-	call func(connection) (T, error),
+	call func(context.Context, connection) (T, error),
 ) (T, error) {
 	r := s.recovery
 	if r == nil {
-		return call(s.conn)
+		return call(ctx, s.conn)
 	}
 	g, err := r.admit(ctx)
 	if err != nil {
@@ -120,7 +120,7 @@ func serverCall[T any](
 		return zero, err
 	}
 	defer g.calls.Done()
-	value, err := call(g.conn)
+	value, err := call(ctx, g.conn)
 	if err != nil && shouldReconnect(ctx, err) {
 		r.invalidate(g)
 	}

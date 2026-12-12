@@ -12,6 +12,7 @@
 - Browse stops with an error after three consecutive full pages yield no new IDs.
 - Fixed automatic reconnection when an item property call reports a session
   failure or cleanup reports a disconnect after an item error or caller cancellation.
+- `AddGroup` rejects invalid names and deadbands before waiting for reconnection.
 - Fixed recovery when DCOM returns `RPC_E_INVALID_OBJECT` for an interface
   query on the activated OPC server object.
 - If binding an activated interface fails, the client attempts to release the

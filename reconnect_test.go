@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"slices"
 	"sync/atomic"
@@ -352,17 +353,57 @@ func TestReconnectWaitAndCloseDuringDial(t *testing.T) {
 			!errors.Is(results["A"], ErrWriteNotAttempted) {
 			t.Fatal(results, err)
 		}
-		done := make(chan error, 1)
+		done := make(chan error, 3)
 		go func() { _, err := s.GetServerStatus(t.Context()); done <- err }()
+		go func() { _, err := g.Read(t.Context(), SourceCache); done <- err }()
+		synctest.Wait()
+		// The read holds the group gate until recovery or cancellation.
+		go func() {
+			results, err := g.Write(t.Context(), map[string]any{"A": true})
+			if !errors.Is(results["A"], ErrWriteNotAttempted) {
+				t.Errorf("queued write lost its outcome: %v", results)
+			}
+			done <- err
+		}()
 		synctest.Wait()
 		if err := s.Close(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if err := <-done; !errors.Is(err, context.Canceled) && !errors.Is(err, ErrClosed) {
-			t.Fatal(err)
+		for range 3 {
+			if err := <-done; !errors.Is(err, context.Canceled) && !errors.Is(err, ErrClosed) {
+				t.Fatal(err)
+			}
 		}
 		if attempts.Load() != 3 || !first.closed || first.wire.writes != 0 {
 			t.Fatal("unexpected retry or write")
+		}
+	})
+}
+
+func TestInvalidGroupDoesNotWaitForReconnect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := newRecoveryTestConn(1)
+		s := connectTestSessions(t, true, first)
+		close(first.failed)
+		synctest.Wait()
+		for _, tc := range []struct {
+			name     string
+			deadband float32
+		}{
+			{"bad\x00name", 0}, {"\xff", 0}, {"poll", -1}, {"poll", 101}, {"poll", float32(math.NaN())},
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			group, err := s.AddGroup(ctx, tc.name, time.Second, tc.deadband)
+			if group != nil || err == nil || ctx.Err() != nil {
+				t.Errorf(
+					"AddGroup(%q, %v) during recovery = %v, %v",
+					tc.name,
+					tc.deadband,
+					group,
+					err,
+				)
+			}
+			cancel()
 		}
 	})
 }

@@ -24,12 +24,7 @@ func (s *Server) ReadItem(ctx context.Context, itemID string) (*ReadResult, erro
 	if err := validateItemID(itemID); err != nil {
 		return nil, err
 	}
-	ctx, done := s.operationContext(ctx)
-	defer done()
-	if err := s.operationError(ctx); err != nil {
-		return nil, err
-	}
-	value, err := serverCall(ctx, s, func(c connection) (*ReadResult, error) {
+	value, err := serverCall(ctx, s, func(ctx context.Context, c connection) (*ReadResult, error) {
 		return c.readItem(ctx, itemID)
 	})
 	if err != nil {

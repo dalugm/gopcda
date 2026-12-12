@@ -55,13 +55,8 @@ func (s *Server) WriteItemWithStatus(
 	if err != nil {
 		return 0, errors.Join(ErrWriteNotAttempted, err)
 	}
-	ctx, done := s.operationContext(ctx)
-	defer done()
-	if err := s.operationError(ctx); err != nil {
-		return 0, errors.Join(ErrWriteNotAttempted, err)
-	}
 	dispatched := false
-	status, err := serverCall(ctx, s, func(c connection) (WriteStatus, error) {
+	status, err := serverCall(ctx, s, func(ctx context.Context, c connection) (WriteStatus, error) {
 		dispatched = true
 		return c.writeItem(ctx, id, v)
 	})

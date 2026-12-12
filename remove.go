@@ -13,17 +13,11 @@ func (c *dcomConn) removeItems(
 	groupID int,
 	ids []string,
 ) (map[string]error, error) {
-	g, err := c.getGroup(groupID)
+	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
 		return removalErrors(ids, err), err
 	}
-	if err := g.acquire(ctx); err != nil {
-		return removalErrors(ids, err), err
-	}
 	defer g.release()
-	if err := c.keepaliveError(); err != nil {
-		return removalErrors(ids, err), err
-	}
 	out := make(map[string]error, len(ids))
 	pending := make([]string, 0, len(ids))
 	for _, id := range ids {

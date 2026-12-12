@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Server represents a connection to an OPC DA server.
@@ -65,9 +67,10 @@ func connect(
 	return s, nil
 }
 
-// AddGroup creates an active, persistent DA2 group. updateRate must be a positive
-// whole number of milliseconds, at most 4294967295ms. deadband is a percentage
-// between 0 and 100. RevisedUpdateRate reports the period accepted by the server.
+// AddGroup creates an active, persistent DA2 group. The name must be valid UTF-8
+// without NUL. The update rate must be a positive whole number of milliseconds,
+// at most 4294967295ms. The deadband is a percentage between 0 and 100.
+// RevisedUpdateRate reports the period accepted by the server.
 // Setup and cleanup errors follow the ordering documented by Connect.
 func (s *Server) AddGroup(
 	ctx context.Context,
@@ -75,28 +78,14 @@ func (s *Server) AddGroup(
 	updateRate time.Duration,
 	deadband float32,
 ) (*Group, error) {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return nil, ErrClosed
+	if err := validateGroup(name, updateRate, deadband); err != nil {
+		return nil, s.operationError(ctx, err)
 	}
-	s.mu.Unlock()
-	ctx, done := s.operationContext(ctx)
-	defer done()
-	if err := s.operationError(ctx); err != nil {
-		return nil, err
-	}
-	if updateRate <= 0 || updateRate%time.Millisecond != 0 ||
-		updateRate/time.Millisecond > math.MaxUint32 {
-		return nil, fmt.Errorf(
-			"opcda: invalid group update rate %s: expected whole milliseconds in [1, 4294967295]",
-			updateRate,
-		)
-	}
-	group, err := serverCall(ctx, s, func(c connection) (*Group, error) {
-		g, err := c.addGroup(ctx, name, updateRate.Milliseconds(), deadband)
+	rate := updateRate.Milliseconds()
+	group, err := serverCall(ctx, s, func(ctx context.Context, c connection) (*Group, error) {
+		g, err := c.addGroup(ctx, name, rate, deadband)
 		if err == nil && s.recovery != nil {
-			g.registration = s.recovery.register(g, name, updateRate.Milliseconds(), deadband)
+			g.registration = s.recovery.register(g, name, rate, deadband)
 		}
 		return g, err
 	})
@@ -108,35 +97,74 @@ func (s *Server) AddGroup(
 	return group, nil
 }
 
-func (s *Server) operationContext(ctx context.Context) (context.Context, func()) {
-	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(s.ctx, cancel)
-	if s.ctx.Err() != nil {
-		cancel()
+func validateGroup(name string, updateRate time.Duration, deadband float32) error {
+	if updateRate <= 0 || updateRate%time.Millisecond != 0 ||
+		updateRate/time.Millisecond > math.MaxUint32 {
+		return fmt.Errorf(
+			"opcda: invalid group update rate %s: expected whole milliseconds in [1, 4294967295]",
+			updateRate,
+		)
 	}
-	return ctx, func() { stop(); cancel() }
+	if strings.ContainsRune(name, 0) || !utf8.ValidString(name) {
+		return errors.New("opcda: group name must be valid UTF-8 without NUL")
+	}
+	if math.IsNaN(float64(deadband)) || deadband < 0 || deadband > 100 {
+		return fmt.Errorf(
+			"opcda: invalid group deadband %v: expected a percentage in [0, 100]",
+			deadband,
+		)
+	}
+	return nil
 }
 
 // GetServerStatus queries status with a per-call deadline/cancellation.
 func (s *Server) GetServerStatus(ctx context.Context) (*ServerStatus, error) {
-	ctx, done := s.operationContext(ctx)
-	defer done()
-	if err := s.operationError(ctx); err != nil {
-		return nil, err
-	}
-	return serverCall(ctx, s, func(c connection) (*ServerStatus, error) {
+	return serverCall(ctx, s, func(ctx context.Context, c connection) (*ServerStatus, error) {
 		return c.getServerStatus(ctx)
 	})
 }
 
-func (s *Server) operationError(ctx context.Context) error {
+func serverCall[T any](
+	ctx context.Context,
+	s *Server,
+	call func(context.Context, connection) (T, error),
+) (T, error) {
+	ctx, done, err := s.beginOperation(ctx)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	defer done()
+	return sessionCall(ctx, s, call)
+}
+
+// Bind the entire operation, including any wait for the group or session, to Close.
+func (s *Server) beginOperation(ctx context.Context) (context.Context, func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(s.ctx, cancel)
+	done := func() { stop(); cancel() }
+	if err := s.operationError(ctx, nil); err != nil {
+		done()
+		return nil, nil, err
+	}
+	return ctx, done, nil
+}
+
+// Closed and canceled calls take precedence over local validation failures.
+func (s *Server) operationError(ctx context.Context, validationErr error) error {
 	s.mu.Lock()
 	closed := s.closed
 	s.mu.Unlock()
 	if closed {
 		return ErrClosed
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	return validationErr
 }
 
 // Close cancels pending group calls and releases groups, activated server

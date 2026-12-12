@@ -33,14 +33,13 @@ const (
 
 // QueryOrganization returns the DA2 namespace organization without enumerating ItemIDs.
 func (s *Server) QueryOrganization(ctx context.Context) (NamespaceOrganization, error) {
-	ctx, done := s.operationContext(ctx)
-	defer done()
-	if err := s.operationError(ctx); err != nil {
-		return "", err
-	}
-	return serverCall(ctx, s, func(c connection) (NamespaceOrganization, error) {
-		return c.queryOrganization(ctx)
-	})
+	return serverCall(
+		ctx,
+		s,
+		func(ctx context.Context, c connection) (NamespaceOrganization, error) {
+			return c.queryOrganization(ctx)
+		},
+	)
 }
 
 // BrowseItemIDs returns sorted, unique, full ItemIDs using OPC DA 2 flat
@@ -93,21 +92,23 @@ const (
 	browsePositionUnknown
 )
 
-func (s *Server) browse(ctx context.Context, query browseQuery) ([]string, error) {
-	ctx, done := s.operationContext(ctx)
-	defer done()
-	if err := s.operationError(ctx); err != nil {
-		return nil, err
-	}
+func (query browseQuery) validate() error {
 	if !utf8.ValidString(query.filter) || strings.ContainsRune(query.filter, 0) {
-		return nil, errors.New("opcda: browse filter must be valid UTF-8 without NUL")
+		return errors.New("opcda: browse filter must be valid UTF-8 without NUL")
 	}
 	if query.parent != "" {
 		if err := validateItemID(query.parent); err != nil {
-			return nil, fmt.Errorf("opcda: browse parent: %w", err)
+			return fmt.Errorf("opcda: browse parent: %w", err)
 		}
 	}
-	ids, err := serverCall(ctx, s, func(c connection) ([]string, error) {
+	return nil
+}
+
+func (s *Server) browse(ctx context.Context, query browseQuery) ([]string, error) {
+	if err := query.validate(); err != nil {
+		return nil, s.operationError(ctx, err)
+	}
+	ids, err := serverCall(ctx, s, func(ctx context.Context, c connection) ([]string, error) {
 		return c.browseItemIDs(ctx, query)
 	})
 	if err != nil {

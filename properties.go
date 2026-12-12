@@ -37,14 +37,13 @@ func (s *Server) ItemProperties(ctx context.Context, id string) ([]ItemProperty,
 	if err := validateItemID(id); err != nil {
 		return nil, err
 	}
-	ctx, done := s.operationContext(ctx)
-	defer done()
-	if err := s.operationError(ctx); err != nil {
-		return nil, err
-	}
-	result, err := serverCall(ctx, s, func(c connection) ([]ItemProperty, error) {
-		return c.itemProperties(ctx, id)
-	})
+	result, err := serverCall(
+		ctx,
+		s,
+		func(ctx context.Context, c connection) ([]ItemProperty, error) {
+			return c.itemProperties(ctx, id)
+		},
+	)
 	if err != nil {
 		return result, fmt.Errorf("opcda: properties %q: %w", id, err)
 	}

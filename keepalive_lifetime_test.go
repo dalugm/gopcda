@@ -277,6 +277,27 @@ func TestKeepaliveFailureRejectsServerOperations(t *testing.T) {
 	}
 }
 
+func TestGroupRemovalAfterKeepaliveFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		wire := &groupRemovalRecorder{}
+		c := &dcomConn{serverConn: wire}
+		s := &Server{ctx: t.Context(), conn: c}
+		g, groupWire := registerTestGroup(t, s, 73)
+		c.pingHealth.Store(&objectPinger{err: io.EOF})
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := g.Read(ctx, SourceCache); !errors.Is(err, io.EOF) {
+			t.Fatalf("read lost the keepalive failure: %v", err)
+		}
+		if err := g.Remove(ctx); err != nil {
+			t.Fatalf("failed read blocked group removal: %v", err)
+		}
+		if groupWire.calls.Load() != 0 || len(wire.handles) != 1 || wire.handles[0] != 73 {
+			t.Fatalf("group calls = %d, removals = %v", groupWire.calls.Load(), wire.handles)
+		}
+	})
+}
+
 func TestLostPingSetStopsOnlyObsoleteRPCs(t *testing.T) {
 	for _, method := range []string{"simple", "complex", "other failure"} {
 		t.Run(method, func(t *testing.T) {

@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
@@ -66,6 +64,23 @@ func (c *dcomConn) getGroup(id int) (*persistentGroup, error) {
 	return g, nil
 }
 
+// acquireGroup returns a healthy group with its gate held. Removal and
+// teardown must still be able to acquire groups after keepalive fails.
+func (c *dcomConn) acquireGroup(ctx context.Context, id int) (*persistentGroup, error) {
+	g, err := c.getGroup(id)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.acquire(ctx); err != nil {
+		return nil, err
+	}
+	if err := c.keepaliveError(); err != nil {
+		g.release()
+		return nil, err
+	}
+	return g, nil
+}
+
 func (c *dcomConn) addGroup(
 	ctx context.Context,
 	name string,
@@ -75,22 +90,9 @@ func (c *dcomConn) addGroup(
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := c.keepaliveError(); err != nil {
+	if err := c.beginObjectOperation(); err != nil {
 		return nil, err
 	}
-	if rate <= 0 || uint64(rate) > math.MaxUint32 || math.IsNaN(float64(deadband)) ||
-		deadband < 0 ||
-		deadband > 100 ||
-		strings.ContainsRune(name, 0) || !utf8.ValidString(name) {
-		return nil, errors.New("invalid group name, update rate or deadband")
-	}
-	c.groupsMu.Lock()
-	if c.closed {
-		c.groupsMu.Unlock()
-		return nil, ErrClosed
-	}
-	c.groupOps.Add(1)
-	c.groupsMu.Unlock()
 	defer c.groupOps.Done()
 	g, err := c.openPersistentGroup(ctx, name, rate, deadband, c.bindObjectInterface)
 	if err != nil {
@@ -279,18 +281,12 @@ func (c *dcomConn) setGroupActive(
 	id int,
 	active bool,
 ) error {
-	g, err := c.getGroup(id)
+	g, err := c.acquireGroup(ctx, id)
 	if err != nil {
-		return err
-	}
-	if err := g.acquire(ctx); err != nil {
 		return err
 	}
 	defer g.release()
 	r := &groupStateResponse{}
-	if err := c.keepaliveError(); err != nil {
-		return err
-	}
 	if err := invokePersistent(
 		ctx,
 		g.stateConn, g.stateIPID,
