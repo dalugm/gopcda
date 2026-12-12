@@ -10,7 +10,7 @@ import (
 // ids preserves registration order, including items rejected on a replacement
 // server. items maps each desired ItemID to its latest registration error.
 type groupRegistration struct {
-	gate            chan struct{}
+	gate            callGate
 	name            string
 	rate            int64
 	deadband        float32
@@ -88,13 +88,11 @@ func groupCall[T any](
 	if reg == nil {
 		return call(g.server.conn, g.id)
 	}
-	select {
-	case reg.gate <- struct{}{}:
-	case <-ctx.Done():
+	if err := reg.gate.acquire(ctx); err != nil {
 		var zero T
-		return zero, ctx.Err()
+		return zero, err
 	}
-	defer func() { <-reg.gate }()
+	defer reg.gate.release()
 	if reg.removed {
 		var zero T
 		return zero, ErrGroupClosed

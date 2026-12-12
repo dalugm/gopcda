@@ -19,7 +19,7 @@ const sorfNoPing = 0x1000
 const orInvalidSet = 0x778
 
 type objectPinger struct {
-	gate      chan struct{}
+	callGate
 	errMu     sync.RWMutex
 	conn      dcerpc.Conn
 	client    exporter.ObjectExporterClient
@@ -34,32 +34,11 @@ type objectPinger struct {
 }
 
 func newObjectPinger() *objectPinger {
-	p := &objectPinger{
-		gate:    make(chan struct{}, 1),
+	return &objectPinger{
 		objects: make(map[uint64]int),
 		failed:  make(chan struct{}),
 	}
-	p.gate <- struct{}{}
-	return p
 }
-
-func (p *objectPinger) acquire(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-p.gate:
-	}
-	if err := ctx.Err(); err != nil {
-		p.release()
-		return err
-	}
-	return nil
-}
-
-func (p *objectPinger) release() { p.gate <- struct{}{} }
 
 // startKeepalive runs once before publishing the session. Even when the server
 // itself has SORF_NOPING, groups may require pinging on this exporter later.

@@ -312,7 +312,6 @@ func (r *sessionRecovery) register(
 	deadband float32,
 ) *groupRegistration {
 	reg := &groupRegistration{
-		gate:     make(chan struct{}, 1),
 		name:     name,
 		rate:     rate,
 		deadband: deadband,

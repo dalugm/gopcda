@@ -10,6 +10,51 @@ import (
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 )
 
+func TestServerCallsWaitForSharedConnectionWithCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		entered, resume := make(chan struct{}), make(chan struct{})
+		wire := &outcomeBatchConn{
+			batchConn: &batchConn{},
+			afterInvoke: func(_ dcerpc.Operation, n int32) error {
+				if n == 1 {
+					close(entered)
+					<-resume
+				}
+				return nil
+			},
+		}
+		c := &dcomConn{serverConn: wire}
+		done := make(chan error, 1)
+		go func() { done <- c.removeRemoteGroup(t.Context(), 1) }()
+		<-entered
+		server := &Server{ctx: t.Context(), conn: c}
+		group, _ := registerTestGroup(t, server, 2)
+		if values, err := group.Read(t.Context(), SourceCache); err != nil || len(values) != 1 {
+			t.Errorf("independent group read: values=%v error=%v", values, err)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		status := make(chan error, 1)
+		go func() {
+			_, err := c.getServerStatus(ctx)
+			status <- err
+		}()
+		synctest.Wait()
+		cancel()
+		if err := <-status; !errors.Is(err, context.Canceled) || wire.calls.Load() != 1 {
+			t.Errorf("queued status: error=%v calls=%d", err, wire.calls.Load())
+		}
+		close(resume)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if err := group.Remove(t.Context()); err != nil || wire.calls.Load() != 2 {
+			t.Fatalf("server connection not reusable: error=%v calls=%d", err, wire.calls.Load())
+		}
+	})
+}
+
 type cleanupTransport struct {
 	dcerpc.Conn
 	ctx    context.Context

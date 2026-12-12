@@ -158,6 +158,8 @@ deadband)`, register ItemIDs once with `AddItems`, then call `Read` on
 your application's timer.  The group owns and reuses registration
 handles.
 
+- Independent groups can read concurrently. Status queries, group creation
+  and group removal take turns on the shared server connection.
 - `Read(ctx, opcda.SourceCache)` reads the server cache;
   `opcda.SourceDevice` requests device values.
 - Check `RevisedUpdateRate()`: the requested group interval may be

@@ -192,20 +192,10 @@ func (c *dcomConn) browseItemIDsWithBind(
 	query browseQuery,
 	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
 ) ([]string, error) {
-	c.groupsMu.Lock()
-	if c.browseGate == nil {
-		c.browseGate = make(chan struct{}, 1)
-	}
-	c.groupsMu.Unlock()
-	select {
-	case c.browseGate <- struct{}{}:
-		defer func() { <-c.browseGate }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if err := ctx.Err(); err != nil {
+	if err := c.browseGate.acquire(ctx); err != nil {
 		return nil, err
 	}
+	defer c.browseGate.release()
 	if c.browsePosition == browsePositionUnknown {
 		return nil, ErrBrowsePositionUnknown
 	}

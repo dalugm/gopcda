@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	iopcserver "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
@@ -152,7 +153,7 @@ func TestGroupMarkedForDeletionIsNotRemovedAgain(t *testing.T) {
 	}
 }
 
-func TestLateRemovalReplyForReusedHandle(t *testing.T) {
+func TestQueuedRemovalForReusedHandle(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		old, new error
@@ -162,39 +163,50 @@ func TestLateRemovalReplyForReusedHandle(t *testing.T) {
 		{"old success, new failure", nil, io.ErrUnexpectedEOF, 3},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			entered, resume := make(chan struct{}), make(chan struct{})
-			wire := &outcomeBatchConn{
-				batchConn: &batchConn{},
-				afterInvoke: func(_ dcerpc.Operation, call int32) error {
-					switch call {
-					case 1:
-						close(entered)
-						<-resume
-						return tt.old
-					case 2:
-						return tt.new
-					default:
-						return nil
-					}
-				},
-			}
-			c := &dcomConn{serverConn: wire}
-			done := make(chan error, 1)
-			go func() { done <- c.removeRemoteGroup(t.Context(), 73) }()
-			<-entered
-			err := c.removeRemoteGroup(t.Context(), 73)
-			close(resume)
-			if oldErr := <-done; !errors.Is(oldErr, tt.old) || !errors.Is(err, tt.new) {
-				t.Fatalf("old removal = %v, new removal = %v", oldErr, err)
-			}
-			if err := c.closeContext(t.Context()); err != nil || wire.calls.Load() != tt.wantRPCs {
-				t.Fatalf(
-					"close = %v, removal calls = %d, want %d",
-					err,
-					wire.calls.Load(),
-					tt.wantRPCs,
-				)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				entered, resume := make(chan struct{}), make(chan struct{})
+				wire := &outcomeBatchConn{
+					batchConn: &batchConn{},
+					afterInvoke: func(_ dcerpc.Operation, call int32) error {
+						switch call {
+						case 1:
+							close(entered)
+							<-resume
+							return tt.old
+						case 2:
+							return tt.new
+						default:
+							return nil
+						}
+					},
+				}
+				c := &dcomConn{serverConn: wire}
+				done := make(chan error, 1)
+				go func() { done <- c.removeRemoteGroup(t.Context(), 73) }()
+				<-entered
+				next := make(chan error, 1)
+				go func() { next <- c.removeRemoteGroup(t.Context(), 73) }()
+				synctest.Wait()
+				if calls := wire.calls.Load(); calls != 1 {
+					t.Errorf("overlapping server calls: %d", calls)
+				}
+				close(resume)
+				err := <-next
+				if oldErr := <-done; !errors.Is(oldErr, tt.old) || !errors.Is(err, tt.new) {
+					t.Fatalf("old removal = %v, new removal = %v", oldErr, err)
+				}
+				if err := c.closeContext(
+					t.Context(),
+				); err != nil ||
+					wire.calls.Load() != tt.wantRPCs {
+					t.Fatalf(
+						"close = %v, removal calls = %d, want %d",
+						err,
+						wire.calls.Load(),
+						tt.wantRPCs,
+					)
+				}
+			})
 		})
 	}
 }

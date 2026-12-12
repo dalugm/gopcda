@@ -77,6 +77,11 @@ group are serialized with cancellable waiting; independent groups can operate
 concurrently. There is no FIFO guarantee between concurrent callers. Use an
 ordered application queue if write order matters.
 
+Status queries and group creation and removal share one `IOPCServer`
+connection. These RPCs run one at a time, including temporary group creation
+and removal for single-item operations. Canceling a queued call leaves the
+active RPC running.
+
 Batches contain at most 1,000 items per RPC; larger requests are split. Duplicate
 ItemIDs and repeated `AddItems` calls reuse existing handles without another RPC.
 The library owns the registration cache; callers do not need a second one.

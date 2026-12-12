@@ -78,7 +78,7 @@ func (c *dcomConn) closeResources(ctx context.Context) error {
 	for _, g := range groups {
 		// Calls admitted before Close may still own the gate. Teardown must wait
 		// for them even after ctx expires, then close every transport exactly once.
-		<-g.gate
+		_ = g.gate.acquire(context.Background())
 		g.closed = true
 		errs = append(errs, c.disposeGroup(ctx, g, true))
 		g.release()

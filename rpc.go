@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
@@ -64,13 +65,44 @@ func (o *opcOp) UnmarshalNDRResponse(ctx context.Context, r ndr.Reader) error {
 	return o.resp.UnmarshalNDR(ctx, r)
 }
 
-// invokeServer calls IOPCServer using its bound connection and IPID.
+// A callGate serializes access to one resource and lets queued callers cancel.
+// Its zero value is ready for use.
+type callGate struct {
+	once sync.Once
+	busy chan struct{}
+}
+
+func (g *callGate) acquire(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	g.once.Do(func() { g.busy = make(chan struct{}, 1) })
+	select {
+	case g.busy <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			g.release()
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (g *callGate) release() { <-g.busy }
+
+// go-msrpc shares a packet buffer across calls on one bound connection.
+// Only IOPCServer calls share this gate. Group transports are independent.
 func (c *dcomConn) invokeServer(
 	ctx context.Context,
 	method rpcMethod,
 	req ndr.Marshaler,
 	resp ndr.Unmarshaler,
 ) error {
+	if err := c.serverGate.acquire(ctx); err != nil {
+		return err
+	}
+	defer c.serverGate.release()
 	op := &opcOp{rpcMethod: method, req: req, resp: resp}
 	return invokePersistent(ctx, c.serverConn, c.serverIPID, op)
 }

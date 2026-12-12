@@ -24,7 +24,7 @@ type persistentGroup struct {
 	bindCtx                       context.Context
 	bindCancel                    context.CancelFunc
 	remCancel                     context.CancelFunc
-	gate                          chan struct{}
+	gate                          callGate
 	closed                        bool
 	handle                        int
 	nextClientHandle              uint32
@@ -39,22 +39,11 @@ type persistentGroup struct {
 }
 
 func newPersistentGroup() *persistentGroup {
-	g := &persistentGroup{gate: make(chan struct{}, 1), items: make(map[string]registeredItem)}
-	g.gate <- struct{}{}
-	return g
+	return &persistentGroup{items: make(map[string]registeredItem)}
 }
 
 func (g *persistentGroup) acquire(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-g.gate:
-	}
-	if err := ctx.Err(); err != nil {
-		g.release()
+	if err := g.gate.acquire(ctx); err != nil {
 		return err
 	}
 	if g.closed {
@@ -63,7 +52,9 @@ func (g *persistentGroup) acquire(ctx context.Context) error {
 	}
 	return nil
 }
-func (g *persistentGroup) release() { g.gate <- struct{}{} }
+
+func (g *persistentGroup) release() { g.gate.release() }
+
 func (c *dcomConn) getGroup(id int) (*persistentGroup, error) {
 	c.groupsMu.Lock()
 	defer c.groupsMu.Unlock()
@@ -318,8 +309,8 @@ func (c *dcomConn) setGroupActive(
 
 func (c *dcomConn) removeRemoteGroup(ctx context.Context, handle int) error {
 	req := &serverbinding.RemoveGroupRequest{This: orpcThis(), ServerGroup: uint32(handle)}
-	// Close retries unconfirmed removals. The server may reuse a handle before
-	// the first reply arrives, so only the latest request can clear its entry.
+	// Close retries unconfirmed removals. A queued removal can replace this
+	// entry before we record the reply, so only its owner can clear it.
 	c.groupsMu.Lock()
 	if c.pendingRemovals == nil {
 		c.pendingRemovals = make(map[int]*serverbinding.RemoveGroupRequest)
