@@ -91,22 +91,26 @@ func runPoll(
 			return fmt.Errorf("AddItems %s: %w", item.ItemID, item.Error)
 		}
 	}
+	revised := group.RevisedUpdateRate()
+	summary := pollSummary{
+		Items:       len(items),
+		RequestedMS: cfg.interval.Milliseconds(),
+		RevisedMS:   revised.Milliseconds(),
+		Cache:       cfg.source == opcda.SourceCache,
+	}
 	// Diagnostics are best effort; result output errors are returned to the caller.
 	_, _ = fmt.Fprintf(
 		diagnostics,
 		"Polling %d items; requested %s, revised %s; cache=%t\n",
-		len(items),
+		summary.Items,
 		cfg.interval,
-		group.RevisedUpdateRate(),
-		cfg.source == opcda.SourceCache,
+		revised,
+		summary.Cache,
 	)
 	ticker := time.NewTicker(cfg.interval)
 	defer ticker.Stop()
-	var durations []float64
-	missed := 0
-	var good, bad, uncertain, reserved, failed int
-	firstError := ""
-	for i := 0; i < cfg.cycles; i++ {
+	var durations []time.Duration
+	for i := range cfg.cycles {
 		if i > 0 {
 			select {
 			case <-ctx.Done():
@@ -123,50 +127,68 @@ func runPoll(
 		if len(values) != len(cfg.ids) {
 			return fmt.Errorf("read count %d, expected %d", len(values), len(cfg.ids))
 		}
-		durations = append(durations, float64(elapsed)/float64(time.Millisecond))
-		if elapsed > cfg.interval {
-			missed++
-		}
-		for _, v := range values {
-			if v.Error != nil {
-				failed++
-				if firstError == "" {
-					firstError = v.ItemID + ": " + v.Error.Error()
-				}
-				continue
+		durations = append(durations, elapsed)
+		summary.recordSamples(values)
+	}
+	summary.summarizeDurations(durations, cfg.interval)
+	return json.NewEncoder(out).Encode(summary)
+}
+
+type pollSummary struct {
+	Items          int     `json:"items"`
+	Cycles         int     `json:"cycles"`
+	RequestedMS    int64   `json:"requestedMs"`
+	RevisedMS      int64   `json:"revisedMs"`
+	Cache          bool    `json:"cache"`
+	MeanMS         float64 `json:"meanMs"`
+	P95MS          float64 `json:"p95Ms"`
+	MaxMS          float64 `json:"maxMs"`
+	DeadlineMisses int     `json:"deadlineMisses"`
+	Good           int     `json:"goodSamples"`
+	Bad            int     `json:"badQualitySamples"`
+	Uncertain      int     `json:"uncertainQualitySamples"`
+	Reserved       int     `json:"reservedQualitySamples"`
+	Failed         int     `json:"failedSamples"`
+	FirstError     string  `json:"firstError,omitempty"`
+}
+
+func (s *pollSummary) recordSamples(values []opcda.ReadResult) {
+	for _, v := range values {
+		if v.Error != nil {
+			s.Failed++
+			if s.FirstError == "" {
+				s.FirstError = v.ItemID + ": " + v.Error.Error()
 			}
-			switch qualityClass(v.Quality) {
-			case "good":
-				good++
-			case "bad":
-				bad++
-			case "uncertain":
-				uncertain++
-			default:
-				reserved++
-			}
+			continue
 		}
+		switch qualityClass(v.Quality) {
+		case "good":
+			s.Good++
+		case "bad":
+			s.Bad++
+		case "uncertain":
+			s.Uncertain++
+		default:
+			s.Reserved++
+		}
+	}
+}
+
+func (s *pollSummary) summarizeDurations(durations []time.Duration, interval time.Duration) {
+	s.Cycles = len(durations)
+	if s.Cycles == 0 {
+		return
 	}
 	slices.Sort(durations)
-	sum := 0.0
-	for _, v := range durations {
-		sum += v
+	var sum float64
+	for _, elapsed := range durations {
+		sum += float64(elapsed) / float64(time.Millisecond)
+		if elapsed > interval {
+			s.DeadlineMisses++
+		}
 	}
-	return json.NewEncoder(out).Encode(struct {
-		Items          int     `json:"items"`
-		Cycles         int     `json:"cycles"`
-		RequestedMS    int64   `json:"requestedMs"`
-		RevisedMS      int64   `json:"revisedMs"`
-		Cache          bool    `json:"cache"`
-		MeanMS         float64 `json:"meanMs"`
-		P95MS          float64 `json:"p95Ms"`
-		MaxMS          float64 `json:"maxMs"`
-		DeadlineMisses int     `json:"deadlineMisses"`
-		Good           int     `json:"goodSamples"`
-		Bad            int     `json:"badQualitySamples"`
-		Uncertain      int     `json:"uncertainQualitySamples"`
-		Reserved       int     `json:"reservedQualitySamples"`
-		Failed         int     `json:"failedSamples"`
-		FirstError     string  `json:"firstError,omitempty"`
-	}{len(items), cfg.cycles, cfg.interval.Milliseconds(), group.RevisedUpdateRate().Milliseconds(), cfg.source == opcda.SourceCache, sum / float64(len(durations)), durations[(len(durations)*95+99)/100-1], durations[len(durations)-1], missed, good, bad, uncertain, reserved, failed, firstError})
+	s.MeanMS = sum / float64(s.Cycles)
+	// Nearest rank: ceil(0.95 * n) = n - floor(n / 20).
+	s.P95MS = float64(durations[s.Cycles-s.Cycles/20-1]) / float64(time.Millisecond)
+	s.MaxMS = float64(durations[s.Cycles-1]) / float64(time.Millisecond)
 }

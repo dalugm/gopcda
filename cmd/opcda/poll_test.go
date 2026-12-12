@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"testing"
@@ -21,8 +22,12 @@ type fakePollingGroup struct {
 	addErr  error
 }
 
-func (g *fakePollingGroup) AddItems(context.Context, []string) ([]*opcda.Item, error) {
-	return []*opcda.Item{{ItemID: "A", Error: g.addErr}}, nil
+func (g *fakePollingGroup) AddItems(_ context.Context, ids []string) ([]*opcda.Item, error) {
+	items := make([]*opcda.Item, len(ids))
+	for i, id := range ids {
+		items[i] = &opcda.Item{ItemID: id, Error: g.addErr}
+	}
+	return items, nil
 }
 
 func (g *fakePollingGroup) Read(context.Context, opcda.ReadSource) ([]opcda.ReadResult, error) {
@@ -92,17 +97,23 @@ func TestPollPreservesAddItemError(t *testing.T) {
 }
 
 func TestPollCountsQualityClassesAndItemErrors(t *testing.T) {
-	g := &fakePollingGroup{results: []opcda.ReadResult{
-		{ItemID: "good", Quality: 0x00d8},
-		{ItemID: "bad", Quality: 0x0018},
-		{ItemID: "uncertain", Quality: 0x0144},
-		{ItemID: "reserved", Quality: 0x0080},
-		{ItemID: "failed", Error: errors.New("read failed")},
-	}}
+	g := &fakePollingGroup{}
 	var out bytes.Buffer
 	var ids []string
-	for _, r := range g.results {
-		ids = append(ids, r.ItemID)
+	for class, quality := range []int16{0x00d8, 0x0018, 0x0144, 0x0080} {
+		for i := range class + 1 {
+			id := fmt.Sprintf("item-%d-%d", class, i)
+			ids = append(ids, id)
+			g.results = append(g.results, opcda.ReadResult{ItemID: id, Quality: quality})
+		}
+	}
+	for i := range 5 {
+		id := fmt.Sprintf("failed-%d", i)
+		ids = append(ids, id)
+		g.results = append(
+			g.results,
+			opcda.ReadResult{ItemID: id, Error: errors.New("read failed")},
+		)
 	}
 	err := runPoll(
 		t.Context(),
@@ -118,9 +129,28 @@ func TestPollCountsQualityClassesAndItemErrors(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &counts); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"goodSamples", "badQualitySamples", "uncertainQualitySamples", "reservedQualitySamples", "failedSamples"} {
-		if counts[field] != float64(1) {
-			t.Fatalf("%s: %s", field, out.String())
+	for field, want := range map[string]any{
+		"items": float64(15), "cycles": float64(1), "cache": true,
+		"requestedMs": float64(1000), "revisedMs": float64(600),
+		"goodSamples": float64(1), "badQualitySamples": float64(2),
+		"uncertainQualitySamples": float64(3), "reservedQualitySamples": float64(4),
+		"failedSamples": float64(5), "firstError": "failed-0: read failed",
+	} {
+		if counts[field] != want {
+			t.Errorf("%s = %v, want %v", field, counts[field], want)
 		}
+	}
+}
+
+func TestPollDurationSummary(t *testing.T) {
+	var durations []time.Duration
+	for i := 20; i > 0; i-- {
+		durations = append(durations, time.Duration(i)*500*time.Microsecond)
+	}
+	var summary pollSummary
+	summary.summarizeDurations(durations, 9*time.Millisecond)
+	if summary.Cycles != 20 || summary.MeanMS != 5.25 || summary.P95MS != 9.5 ||
+		summary.MaxMS != 10 || summary.DeadlineMisses != 2 {
+		t.Fatalf("unexpected poll statistics: %+v", summary)
 	}
 }
