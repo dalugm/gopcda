@@ -28,6 +28,12 @@ func (c *dcomConn) removeItems(
 		}
 	}
 	for start := 0; start < len(pending); start += maxBatchItems {
+		if err := ctx.Err(); err != nil {
+			for _, id := range pending[start:] {
+				out[id] = err
+			}
+			return out, err
+		}
 		chunk := pending[start:min(start+maxBatchItems, len(pending))]
 		handles := make([]uint32, len(chunk))
 		for i, id := range chunk {

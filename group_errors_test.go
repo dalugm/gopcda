@@ -166,6 +166,17 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 					if conn.calls != 0 {
 						t.Fatal("operation reached transport after local rejection")
 					}
+					if items, ok := result.([]*Item); ok {
+						if len(items) != 2 {
+							t.Fatalf("missing rejected registrations: %v", items)
+						}
+						for i, id := range []string{"A", "B"} {
+							if items[i] == nil || items[i].ItemID != id ||
+								!errors.Is(items[i].Error, cause) {
+								t.Fatalf("lost registration failure for %q: %+v", id, items[i])
+							}
+						}
+					}
 					if outcomes, ok := result.(map[string]error); ok {
 						if len(outcomes) != 2 {
 							t.Fatalf("missing rejected items: %v", outcomes)

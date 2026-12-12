@@ -31,6 +31,12 @@
 - Fixed writes of nested BYREF values and arrays at the 32-level VARIANT limit.
 - Serialized calls on the shared `IOPCServer` connection to prevent concurrent
   requests from corrupting responses. Independent group reads can still overlap.
+- Batch reads, additions and removals stop before the next RPC when canceled
+  and preserve completed results. Recovery keeps each item's original rejection
+  separate from failures in later registration batches.
+- Group registration and reads retain per-item HRESULTs when `S_FALSE`
+  omits the result array. `AddItems` also returns per-item errors for
+  requests canceled before dispatch.
 - Reduced allocations when registering items and polling persistent groups.
 
 ## v0.4.0 (2026-12-11)

@@ -160,6 +160,13 @@ handles.
 
 - Independent groups can read concurrently. Status queries, group creation
   and group removal take turns on the shared server connection.
+- Batch operations check for cancellation before each RPC and retain results
+  from completed batches.
+- `AddItems` returns one result per requested ID in input order, even when
+  canceled before dispatch. Check each `Item.Error` and the operation error.
+- Group registration and reads retain per-item rejections when `S_FALSE`
+  includes the item error codes but omits the result array. A successful
+  item still requires its handle or value.
 - `Read(ctx, opcda.SourceCache)` reads the server cache;
   `opcda.SourceDevice` requests device values.
 - Check `RevisedUpdateRate()`: the requested group interval may be

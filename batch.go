@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 
@@ -28,21 +29,35 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 			continue
 		}
 		if v, ok := g.items[id]; ok {
-			out[i] = publicItem(id, v)
+			out[i].setRegistration(v)
 			continue
 		}
 		if _, ok := positions[id]; !ok {
 			pending = append(pending, id)
 		}
 		positions[id] = append(positions[id], i)
-		out[i].Error = errors.New("item not added")
+	}
+	// Preserve concrete results from completed batches, including rejections.
+	fail := func(remaining []string, err error) ([]*Item, error) {
+		cause := fmt.Errorf("item not added: %w", err)
+		for _, id := range remaining {
+			for _, i := range positions[id] {
+				if out[i].Error == nil {
+					out[i].Error = cause
+				}
+			}
+		}
+		return out, err
 	}
 	for start := 0; start < len(pending); start += maxBatchItems {
+		if err := ctx.Err(); err != nil {
+			return fail(pending[start:], err)
+		}
 		chunk := pending[start:min(start+maxBatchItems, len(pending))]
 		clients := make([]uint32, len(chunk))
 		for i := range chunk {
 			if g.nextClientHandle == math.MaxUint32 {
-				return out, errors.New("client handle range exhausted")
+				return fail(pending[start:], errors.New("client handle range exhausted"))
 			}
 			g.nextClientHandle++
 			clients[i] = g.nextClientHandle
@@ -57,19 +72,27 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 				resp:      r,
 			},
 		); err != nil {
-			return out, err
+			return fail(pending[start:], err)
 		}
-		if r.hresult < 0 {
-			return out, hresultError("AddItems", "", r.hresult)
+		if err := checkBatchResults(
+			"AddItems",
+			r.count,
+			len(r.items),
+			r.errors,
+			r.hresult,
+		); err != nil {
+			return fail(pending[start:], err)
 		}
-		if len(r.items) != len(chunk) || len(r.errors) != len(chunk) {
-			return out, errors.New("AddItems: missing result arrays")
-		}
+		missing := false
 		for i, id := range chunk {
 			if r.errors[i] < 0 {
 				for _, j := range positions[id] {
 					out[j].Error = hresultError("AddItems", id, r.errors[i])
 				}
+				continue
+			}
+			if len(r.items) == 0 {
+				missing = true
 				continue
 			}
 			item := r.items[i]
@@ -82,18 +105,21 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 			g.items[id] = v
 			g.orderedIDs = nil
 			for _, j := range positions[id] {
-				out[j] = publicItem(id, v)
+				out[j].setRegistration(v)
 			}
+		}
+		if missing {
+			return fail(pending[start:], errors.New("AddItems: missing result arrays"))
 		}
 	}
 	return out, nil
 }
 
-func publicItem(id string, v registeredItem) *Item {
-	return &Item{
-		ItemID: id, ClientHandle: int(v.client), ServerHandle: int(v.handle),
-		CanonicalType: v.canonical, AccessRights: v.rights,
-	}
+func (item *Item) setRegistration(v registeredItem) {
+	item.ClientHandle = int(v.client)
+	item.ServerHandle = int(v.handle)
+	item.CanonicalType = v.canonical
+	item.AccessRights = v.rights
 }
 
 func (c *dcomConn) read(
@@ -162,6 +188,9 @@ func (c *dcomConn) readLocked(
 		return partial
 	}
 	for start := 0; start < len(handles); start += maxBatchItems {
+		if err := ctx.Err(); err != nil {
+			return partialResults(), err
+		}
 		end := min(start+maxBatchItems, len(handles))
 		r := &batchReadResponse{count: end - start}
 		if err := invokePersistent(
@@ -174,9 +203,16 @@ func (c *dcomConn) readLocked(
 		if err := r.check(); err != nil {
 			return partialResults(), err
 		}
+		missing := false
 		for i, pos := range positions[start:end] {
 			out[pos] = r.result(i, ids[pos])
 			observed[pos] = true
+			if len(r.states) == 0 && r.errors[i] >= 0 {
+				missing = true
+			}
+		}
+		if missing {
+			return partialResults(), errors.New("Read: missing result arrays")
 		}
 	}
 	return out, nil

@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
@@ -91,14 +92,21 @@ func (r *batchReadResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) erro
 	return nil
 }
 
+// S_FALSE can omit the value array when every item failed. A complete
+// HRESULT array still identifies each rejection. The caller must reject
+// any successful entry that lacks its corresponding handle or value.
+func checkBatchResults(op string, count, values int, codes []int32, hr int32) error {
+	if hr < 0 {
+		return hresultError(op, "", hr)
+	}
+	if len(codes) == count && (values == count || hr == sFalse && values == 0) {
+		return nil
+	}
+	return fmt.Errorf("%s: missing result arrays", op)
+}
+
 func (r *batchReadResponse) check() error {
-	if r.hresult < 0 {
-		return hresultError("Read", "", r.hresult)
-	}
-	if len(r.errors) != r.count || len(r.states) != r.count {
-		return errors.New("Read: missing result arrays")
-	}
-	return nil
+	return checkBatchResults("Read", r.count, len(r.states), r.errors, r.hresult)
 }
 
 func (r *batchReadResponse) result(i int, id string) ReadResult {

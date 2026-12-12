@@ -37,8 +37,10 @@ type Item struct {
 }
 
 // AddItems adds items to this group.
-// AddItems returns one entry per requested ItemID. Item.Error carries per-item
-// failure; successful entries are retained even if a later RPC batch fails.
+// AddItems returns one entry per requested ItemID in order, including duplicates
+// and requests canceled before dispatch. Item.Error carries per-item failure.
+// Completed batches retain their results if a later batch fails.
+// For pending items, Item.Error wraps the operation error's underlying cause.
 // AccessRights describes server-advertised capabilities, not an authorization
 // guarantee. Read and Write responses determine whether an operation succeeds.
 func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error) {
@@ -51,6 +53,12 @@ func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error)
 	}
 	items, err := groupCall(ctx, g, false, add)
 	if err != nil {
+		if items == nil {
+			items = make([]*Item, len(itemIDs))
+			for i, id := range itemIDs {
+				items[i] = &Item{ItemID: id, Error: err}
+			}
+		}
 		return items, fmt.Errorf("opcda: add items to group %q: %w", g.name, err)
 	}
 	return items, nil

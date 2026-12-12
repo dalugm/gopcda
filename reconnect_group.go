@@ -56,15 +56,16 @@ func (g *groupRegistration) restore(ctx context.Context, c connection) error {
 	if err != nil && restoreTransportFailure(err) {
 		return err
 	}
-	for _, id := range g.ids {
-		g.items[id] = err
+	// A failure before batching may return no items. Otherwise AddItems
+	// already associates each error with the affected registrations.
+	if err != nil {
+		for _, id := range g.ids {
+			g.items[id] = err
+		}
 	}
 	for _, item := range items {
 		if item != nil {
 			g.items[item.ItemID] = item.Error
-			if item.Error != nil && err != nil {
-				g.items[item.ItemID] = errors.Join(item.Error, err)
-			}
 		}
 	}
 	return nil

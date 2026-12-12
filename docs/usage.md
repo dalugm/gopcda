@@ -92,6 +92,21 @@ preserved. This metadata is a snapshot from registration; repeated `AddItems`
 returns the cached snapshot. Modifying a returned `Item` does not change the
 registration or the server's capabilities.
 
+`AddItems` always returns a separate entry for each requested ID, including
+duplicates. If the request fails before dispatch, each entry carries the
+failure in `Item.Error`. Use `errors.Is` or `errors.As` to inspect the cause.
+
+Some `S_FALSE` replies include a complete array of per-item HRESULTs and no
+handles or values. Group registration and reads preserve each rejection in
+that case. If the server also reports a successful item without its required
+data, the call returns an operation error and stops before the next batch.
+
+If the context is canceled between batches, the client stops before the next
+RPC and preserves completed results. For `AddItems` and `RemoveItems`, use
+`errors.Is` on the remaining item errors to check for `context.Canceled` or
+`context.DeadlineExceeded`. A later batch failure never replaces an earlier
+per-item rejection.
+
 A requested update interval must be a positive whole number of milliseconds,
 at most 4294967295ms. Fractional milliseconds are rejected instead of truncated.
 The requested interval is not guaranteed:

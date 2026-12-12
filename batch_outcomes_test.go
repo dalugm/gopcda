@@ -2,6 +2,7 @@ package opcda
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
+	"github.com/oiweiwei/go-msrpc/ndr"
 )
 
 type outcomeBatchConn struct {
@@ -27,6 +29,89 @@ func (c *outcomeBatchConn) Invoke(
 		return err
 	}
 	return c.afterInvoke(op, c.calls.Load())
+}
+
+func TestGroupItemFailuresWithoutValues(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		firstCode uint32
+	}{
+		{"all rejected", 0xc0040007},
+		{"missing successful result", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// ORPCTHAT, null results, two HRESULTs, S_FALSE.
+			reply := make([]byte, 32)
+			binary.LittleEndian.PutUint32(reply[12:], 0x20000)
+			binary.LittleEndian.PutUint32(reply[16:], 2)
+			binary.LittleEndian.PutUint32(reply[20:], tt.firstCode)
+			binary.LittleEndian.PutUint32(reply[24:], 0xc0040006)
+			binary.LittleEndian.PutUint32(reply[28:], 1)
+			c, g, wire := testPersistent()
+			group := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
+			conn := &outcomeBatchConn{
+				batchConn: wire,
+				afterInvoke: func(op dcerpc.Operation, _ int32) error {
+					return ndr.Unmarshal(reply, op.(*opcOp).resp)
+				},
+			}
+			g.itemConn, g.syncConn = conn, conn
+			check := func(op, id string, code uint32, err error) {
+				t.Helper()
+				hr, ok := errors.AsType[*HRESULTError](err)
+				if !ok || hr.Operation != op || hr.ItemID != id || hr.Code != code {
+					t.Fatalf("%s %q: expected HRESULT %#x, got %v", op, id, code, err)
+				}
+			}
+			items, err := group.AddItems(t.Context(), []string{"A", "B", "B"})
+			if (err != nil) != (tt.firstCode == 0) || len(items) != 3 || len(g.items) != 0 {
+				t.Fatalf("AddItems got %v, %v, registered %v", items, err, g.items)
+			}
+			if tt.firstCode != 0 {
+				check("AddItems", "A", tt.firstCode, items[0].Error)
+			} else if items[0].Error == nil {
+				t.Fatal("accepted registration without a handle")
+			}
+			for _, item := range items[1:] {
+				check("AddItems", "B", 0xc0040006, item.Error)
+			}
+			g.items["A"] = registeredItem{handle: 1}
+			g.items["B"] = registeredItem{handle: 2}
+			rows, err := group.ReadItems(t.Context(), []string{"A", "local", "B"}, SourceCache)
+			if (err != nil) != (tt.firstCode == 0) || len(rows) != 3 {
+				t.Fatalf("ReadItems got %+v, %v", rows, err)
+			}
+			if rows[0].ItemID != "A" || rows[1].ItemID != "local" || rows[2].ItemID != "B" {
+				t.Fatalf("unexpected read order: %+v", rows)
+			}
+			if tt.firstCode != 0 {
+				check("Read", "A", tt.firstCode, rows[0].Error)
+			}
+			if !errors.Is(rows[1].Error, ErrItemNotRegistered) {
+				t.Fatalf("lost local rejection: %+v", rows)
+			}
+			check("Read", "B", 0xc0040006, rows[2].Error)
+			for _, row := range rows {
+				if row.Error == nil || row.Value != nil {
+					t.Fatalf("fabricated a read result: %+v", row)
+				}
+			}
+		})
+	}
+}
+
+func TestBatchRejectsIncompleteItemErrors(t *testing.T) {
+	for _, codes := range [][]int32{nil, {-1}, {-1, -1, -1}} {
+		if err := checkBatchResults("Read", 2, 0, codes, sFalse); err == nil {
+			t.Fatalf("accepted incomplete item status array: %v", codes)
+		}
+	}
+	if err := checkBatchResults("Read", 2, 1, []int32{-1, -1}, sFalse); err == nil {
+		t.Fatal("accepted a short non-null value array")
+	}
+	if err := checkBatchResults("Read", 2, 0, []int32{-1, -1}, 0); err == nil {
+		t.Fatal("accepted S_OK without values")
+	}
 }
 
 func TestBatchReadFailurePreservesObservedResults(t *testing.T) {
@@ -326,6 +411,66 @@ func TestBatchReadGroupUsesCurrentRegistrationOrder(t *testing.T) {
 	result, err := g.ReadItems(t.Context(), nil, SourceCache)
 	if err != nil || len(result) != 0 || wire.calls.Load() != calls {
 		t.Fatalf("empty explicit selection read registered items: %+v, %v", result, err)
+	}
+}
+
+func TestCancellationBetweenItemBatches(t *testing.T) {
+	ids := make([]string, maxBatchItems+1)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("item%04d", i)
+	}
+	last := ids[maxBatchItems]
+	for _, operation := range []string{"add", "read", "remove"} {
+		t.Run(operation, func(t *testing.T) {
+			c, g, wire := testPersistent()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			rpc := &outcomeBatchConn{
+				batchConn: wire,
+				afterInvoke: func(op dcerpc.Operation, _ int32) error {
+					if r, ok := op.(*opcOp).resp.(*batchRemoveResponse); ok {
+						r.errors = make([]int32, r.count)
+					}
+					cancel()
+					return nil
+				},
+			}
+			g.syncConn, g.itemConn = rpc, rpc
+			if operation != "add" {
+				for i, id := range ids {
+					g.items[id] = registeredItem{handle: uint32(i + 1)}
+				}
+			}
+			var err error
+			switch operation {
+			case "add":
+				var items []*Item
+				items, err = c.addItems(ctx, 1, append(ids, last))
+				if len(g.items) != maxBatchItems || len(items) != len(ids)+1 ||
+					items[0].Error != nil || !errors.Is(items[maxBatchItems].Error, context.Canceled) ||
+					!errors.Is(items[maxBatchItems+1].Error, context.Canceled) {
+					t.Errorf("unexpected registrations after cancellation: %d", len(g.items))
+				}
+			case "read":
+				var values []ReadResult
+				values, err = c.read(ctx, 1, append(ids, "unknown"), true)
+				if len(values) != maxBatchItems+1 ||
+					values[maxBatchItems-1].ItemID != ids[maxBatchItems-1] ||
+					!errors.Is(values[maxBatchItems].Error, ErrItemNotRegistered) {
+					t.Errorf("unexpected observations after cancellation: %d", len(values))
+				}
+			case "remove":
+				var results map[string]error
+				results, err = c.removeItems(ctx, 1, ids)
+				if len(g.items) != 1 || g.items[last].handle == 0 || results[ids[0]] != nil ||
+					!errors.Is(results[last], context.Canceled) {
+					t.Errorf("unexpected remaining registrations: %d", len(g.items))
+				}
+			}
+			if !errors.Is(err, context.Canceled) || wire.calls.Load() != 1 {
+				t.Fatalf("error=%v calls=%d", err, wire.calls.Load())
+			}
+		})
 	}
 }
 

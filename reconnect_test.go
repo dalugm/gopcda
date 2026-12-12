@@ -354,6 +354,18 @@ func TestReconnectWaitAndCloseDuringDial(t *testing.T) {
 			!errors.Is(results["A"], ErrWriteNotAttempted) {
 			t.Fatal(results, err)
 		}
+		addCtx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		items, err := g.AddItems(addCtx, []string{"A", "A"})
+		if !errors.Is(err, context.DeadlineExceeded) || len(items) != 2 || items[0] == items[1] {
+			t.Fatalf("registration while reconnecting: %+v, %v", items, err)
+		}
+		for _, item := range items {
+			if item == nil || item.ItemID != "A" ||
+				!errors.Is(item.Error, context.DeadlineExceeded) {
+				t.Fatalf("lost registration timeout: %+v", item)
+			}
+		}
 		done := make(chan error, 3)
 		go func() { _, err := s.GetServerStatus(t.Context()); done <- err }()
 		go func() { _, err := g.Read(t.Context(), SourceCache); done <- err }()
@@ -714,6 +726,47 @@ func TestReconnectDoesNotRetryInitialDial(t *testing.T) {
 	)
 	if s != nil || !errors.Is(err, io.EOF) || attempts != 1 {
 		t.Fatal(s, err, attempts)
+	}
+}
+
+func TestReconnectKeepsRegistrationErrorsInTheirOwnBatch(t *testing.T) {
+	first, second := newRecoveryTestConn(1), newRecoveryTestConn(10)
+	s := connectTestSessions(t, true, first, second)
+	g, err := s.AddGroup(t.Context(), "poll", time.Second, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, maxBatchItems+1)
+	for i := range ids {
+		ids[i] = fmt.Sprint(i)
+	}
+	if _, err := g.AddItems(t.Context(), ids); err != nil {
+		t.Fatal(err)
+	}
+	later := errors.New("second batch failed")
+	second.beforeAdd = func(context.Context) {
+		group := second.groups[g.registration.id]
+		group.itemConn = &outcomeBatchConn{
+			batchConn: &second.wire.batchConn,
+			afterInvoke: func(op dcerpc.Operation, call int32) error {
+				if call == 2 {
+					return later
+				}
+				r := op.(*opcOp).resp.(*batchAddResponse)
+				r.errors[0], r.hresult = -1073479673, sFalse
+				return nil
+			},
+		}
+	}
+	close(first.failed)
+	got, err := g.ReadItems(t.Context(), []string{ids[0], ids[1], ids[maxBatchItems]}, SourceCache)
+	if err != nil || len(got) != 3 {
+		t.Fatal(got, err)
+	}
+	hr, ok := errors.AsType[*HRESULTError](got[0].Error)
+	if !ok || hr.ItemID != ids[0] || errors.Is(got[0].Error, later) ||
+		got[1].Error != nil || !errors.Is(got[2].Error, later) {
+		t.Fatalf("unexpected restored item errors: %+v", got)
 	}
 }
 
