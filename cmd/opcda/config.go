@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"time"
 
 	opcda "github.com/dalugm/gopcda"
@@ -50,5 +52,27 @@ func loadConfig(
 			)
 		}
 	}
+	var err error
+	switch command {
+	case "read", "poll":
+		cfg.BatchSize, err = loadSize(getenv, "OPCDA_BATCH_SIZE")
+	case "browse":
+		cfg.BrowsePageSize, err = loadSize(getenv, "OPCDA_BROWSE_PAGE_SIZE")
+	}
+	if err != nil {
+		return cfg, 0, err
+	}
 	return cfg, timeout, nil
+}
+
+func loadSize(getenv func(string) string, name string) (int, error) {
+	value := getenv(name)
+	if value == "" {
+		return 0, nil
+	}
+	size, err := strconv.Atoi(value)
+	if err != nil || size <= 0 || uint64(size) > math.MaxUint32 {
+		return 0, fmt.Errorf("%s must be a positive integer up to 4294967295", name)
+	}
+	return size, nil
 }

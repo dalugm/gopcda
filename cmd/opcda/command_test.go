@@ -201,10 +201,7 @@ func TestReadFailureClosesAndPrintsNoResult(t *testing.T) {
 	want := errors.New("unknown item")
 	f := &fakeServer{err: want}
 	err := run(context.Background(), []string{"read", "missing"}, func(k string) string {
-		if k == "OPCDA_TIMEOUT" || k == "OPCDA_NETWORK_TIMEOUT" {
-			return "180s"
-		}
-		return "x"
+		return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
 	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
 
 	if !errors.Is(err, want) || !f.closed || out.Len() != 0 {

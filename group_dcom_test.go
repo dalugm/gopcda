@@ -87,21 +87,29 @@ func testPersistent() (*dcomConn, *persistentGroup, *batchConn) {
 	return c, g, wire
 }
 
-func TestPersistentReadsReuseOneBatch(t *testing.T) {
+func TestPersistentReadBatches(t *testing.T) {
 	c, g, wire := testPersistent()
 	ids := make([]string, 1000)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("tag%d", i)
 		g.items[ids[i]] = registeredItem{handle: uint32(i + 1), rights: 3}
 	}
-	for range 5 {
-		values, err := c.read(context.Background(), 1, ids, true)
-		if err != nil || len(values) != 1000 || values[999].Value != float32(1000) {
-			t.Fatalf("values=%d err=%v", len(values), err)
+	for _, tt := range []struct {
+		size  int
+		calls int32
+	}{{0, 2}, {1000, 1}} {
+		c.cfg = ServerConfig{BatchSize: tt.size, BrowsePageSize: 1}
+		for range 5 {
+			before := wire.calls.Load()
+			values, err := c.read(t.Context(), 1, ids, true)
+			if err != nil || len(values) != len(ids) ||
+				values[len(ids)-1].Value != float32(len(ids)) {
+				t.Fatalf("values=%d err=%v", len(values), err)
+			}
+			if got := wire.calls.Load() - before; got != tt.calls {
+				t.Fatalf("batch size %d: got %d RPCs per cycle, want %d", tt.size, got, tt.calls)
+			}
 		}
-	}
-	if wire.calls.Load() != 5 {
-		t.Fatal("expected one RPC per 1000-point cycle")
 	}
 }
 

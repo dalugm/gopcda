@@ -13,8 +13,6 @@ import (
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
-const maxBatchItems = 1000
-
 type batchAddRequest struct {
 	ids     []string
 	clients []uint32

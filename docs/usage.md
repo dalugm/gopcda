@@ -82,8 +82,14 @@ connection. These RPCs run one at a time, including temporary group creation
 and removal for single-item operations. Canceling a queued call leaves the
 active RPC running.
 
-Batches contain at most 1,000 items per RPC; larger requests are split. Duplicate
-ItemIDs and repeated `AddItems` calls reuse existing handles without another RPC.
+Set `cfg.BatchSize` before calling `Connect` to limit items per RPC for
+`AddItems`, `Read`, `ReadItems`, `Write`, `WriteWithResults` and `RemoveItems`.
+Zero uses `opcda.DefaultBatchSize` (512). Positive sizes must fit in the
+protocol's unsigned 32-bit item count. Choose a size your server can handle.
+For example, `cfg.BatchSize = 256` sends 600 items in three requests within
+one group. The same limit applies when restoring registrations after reconnecting.
+
+Duplicate ItemIDs and repeated `AddItems` calls reuse existing handles without another RPC.
 The library owns the registration cache; callers do not need a second one.
 Successful entries include the server's `CanonicalType` (a VARTYPE, including
 flags such as `VTArray`) and the raw `AccessRights` bitmask. Check `Item.Error`
@@ -276,6 +282,13 @@ calling application.
 - `server.ReadItem(ctx, itemID)` performs one synchronous device read using a temporary group.
 - `server.ItemProperties(ctx, itemID)` reads advertised properties without creating a group.
 
+Set `cfg.BrowsePageSize` before calling `Connect` to control how many names
+each `IEnumString.Next` call requests. Zero uses `opcda.DefaultBrowsePageSize`
+(128). Positive sizes must fit in an unsigned 32-bit count. This setting is
+independent of `BatchSize` and applies to flat, branch and leaf enumeration.
+The client collects all matches across pages. Smaller pages may still require
+the server to search the entire address space.
+
 Browse calls tolerate overlapping pages. Three consecutive full pages
 without a new ID stop enumeration with an error and discard the partial list.
 Any new ID resets this counter. The final partial page can contain only duplicates.
@@ -440,6 +453,13 @@ server before requesting an enumeration. Each distinct matching child name
 requires one `GetItemID` call to resolve its full ID. Use a narrow parent
 and filter when a level has many children.
 
+Set `OPCDA_BROWSE_PAGE_SIZE` to a positive integer to override the default of
+128 names per page. For example, to request up to 64 names at a time, use
+
+```sh
+OPCDA_BROWSE_PAGE_SIZE=64 go run ./cmd/opcda browse --leaves 'Area1'
+```
+
 `read` defaults to `--source device`. A single ItemID produces a JSON object.
 Multiple ItemIDs are registered in one group and produce a JSON array in input
 order. Failed items have an `error` field and cause a nonzero exit status.
@@ -547,6 +567,13 @@ should continue using `errors.As` / `errors.Is`, not parsing the error text.
 
 `items.txt` contains one complete ItemID per line. Polling reports the requested
 and revised intervals, read latency, overruns, quality counts, and item failures.
+For `read` and `poll`, set `OPCDA_BATCH_SIZE` to a positive integer to override
+the default of 512 items per RPC. Smaller batches can require more round trips.
+
+```sh
+OPCDA_BATCH_SIZE=256 go run ./cmd/opcda poll items.txt 1s 5 cache
+```
+
 The default command timeout is 180 seconds for connection setup and the command
 together; override it with `OPCDA_TIMEOUT=10m`. `OPCDA_NETWORK_TIMEOUT` separately
 limits TCP dialing and individual RPC network interactions (default `10s`).

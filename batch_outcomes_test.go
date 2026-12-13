@@ -140,14 +140,16 @@ func TestBatchReadFailurePreservesObservedResults(t *testing.T) {
 			}
 			ids := []string{"missing before"}
 			wantIDs := []string{"missing before"}
-			for i := range 2001 {
-				id := fmt.Sprintf("tag%04d", 2000-i)
+			const count = 2*DefaultBatchSize + 1
+			for i := range count {
+				id := fmt.Sprintf("tag%04d", count-1-i)
 				g.items[id] = registeredItem{handle: uint32(i + 1), rights: 3}
 				ids = append(ids, id)
-				if i < 1000 {
+				if i < DefaultBatchSize {
 					wantIDs = append(wantIDs, id)
 				}
-				if i == 499 || i == 999 || i == 1499 {
+				if i+1 == DefaultBatchSize/2 || i+1 == DefaultBatchSize ||
+					i+1 == 3*DefaultBatchSize/2 {
 					missing := fmt.Sprintf("missing after %d", i)
 					ids = append(ids, missing)
 					wantIDs = append(wantIDs, missing)
@@ -415,11 +417,11 @@ func TestBatchReadGroupUsesCurrentRegistrationOrder(t *testing.T) {
 }
 
 func TestCancellationBetweenItemBatches(t *testing.T) {
-	ids := make([]string, maxBatchItems+1)
+	ids := make([]string, DefaultBatchSize+1)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("item%04d", i)
 	}
-	last := ids[maxBatchItems]
+	last := ids[DefaultBatchSize]
 	for _, operation := range []string{"add", "read", "remove"} {
 		t.Run(operation, func(t *testing.T) {
 			c, g, wire := testPersistent()
@@ -446,17 +448,17 @@ func TestCancellationBetweenItemBatches(t *testing.T) {
 			case "add":
 				var items []*Item
 				items, err = c.addItems(ctx, 1, append(ids, last))
-				if len(g.items) != maxBatchItems || len(items) != len(ids)+1 ||
-					items[0].Error != nil || !errors.Is(items[maxBatchItems].Error, context.Canceled) ||
-					!errors.Is(items[maxBatchItems+1].Error, context.Canceled) {
+				if len(g.items) != DefaultBatchSize || len(items) != len(ids)+1 ||
+					items[0].Error != nil || !errors.Is(items[DefaultBatchSize].Error, context.Canceled) ||
+					!errors.Is(items[DefaultBatchSize+1].Error, context.Canceled) {
 					t.Errorf("unexpected registrations after cancellation: %d", len(g.items))
 				}
 			case "read":
 				var values []ReadResult
 				values, err = c.read(ctx, 1, append(ids, "unknown"), true)
-				if len(values) != maxBatchItems+1 ||
-					values[maxBatchItems-1].ItemID != ids[maxBatchItems-1] ||
-					!errors.Is(values[maxBatchItems].Error, ErrItemNotRegistered) {
+				if len(values) != DefaultBatchSize+1 ||
+					values[DefaultBatchSize-1].ItemID != ids[DefaultBatchSize-1] ||
+					!errors.Is(values[DefaultBatchSize].Error, ErrItemNotRegistered) {
 					t.Errorf("unexpected observations after cancellation: %d", len(values))
 				}
 			case "remove":
@@ -487,8 +489,8 @@ func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
 			return nil
 		},
 	}
-	values := make(map[string]any, maxBatchItems+1)
-	for i := 0; i <= maxBatchItems; i++ {
+	values := make(map[string]any, DefaultBatchSize+1)
+	for i := 0; i <= DefaultBatchSize; i++ {
 		id := fmt.Sprintf("item%04d", i)
 		g.items[id] = registeredItem{handle: uint32(i + 1)}
 		values[id] = int32(1)
@@ -499,7 +501,7 @@ func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
 		len(results) != len(values) {
 		t.Fatalf("error=%v calls=%d results=%d", err, wire.calls.Load(), len(results))
 	}
-	last := fmt.Sprintf("item%04d", maxBatchItems)
+	last := fmt.Sprintf("item%04d", DefaultBatchSize)
 	for id, result := range results {
 		switch id {
 		case last:

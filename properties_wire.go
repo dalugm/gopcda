@@ -9,6 +9,9 @@ import (
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
 
+// Property discovery has no caller-supplied count to bound the response.
+const maxItemProperties = 1000
+
 type availablePropertiesResponse struct {
 	props.QueryAvailablePropertiesResponse
 }
@@ -26,7 +29,7 @@ func (r *availablePropertiesResponse) UnmarshalNDR(ctx context.Context, w ndr.Re
 		return nil
 	}
 	n := int(r.Count)
-	if n > maxBatchItems || len(r.PropertyIDs) != n || len(r.Descriptions) != n ||
+	if n > maxItemProperties || len(r.PropertyIDs) != n || len(r.Descriptions) != n ||
 		len(r.DataTypes) != n {
 		return errors.New("inconsistent property metadata counts")
 	}

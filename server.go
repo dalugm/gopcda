@@ -45,6 +45,12 @@ func connect(
 	if cfg.NetworkTimeout < 0 {
 		return nil, errors.New("opcda: network timeout must not be negative")
 	}
+	if err := validateRequestSize("batch size", cfg.BatchSize); err != nil {
+		return nil, err
+	}
+	if err := validateRequestSize("browse page size", cfg.BrowsePageSize); err != nil {
+		return nil, err
+	}
 	conn, err := dial(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opcda: connect %s: %w", cfg.Host, err)
@@ -65,6 +71,13 @@ func connect(
 		s.conn = conn
 	}
 	return s, nil
+}
+
+func validateRequestSize(name string, size int) error {
+	if size < 0 || uint64(size) > math.MaxUint32 {
+		return fmt.Errorf("opcda: invalid %s %d: expected zero or a positive uint32", name, size)
+	}
+	return nil
 }
 
 // AddGroup creates an active, persistent DA2 group. The name must be valid UTF-8

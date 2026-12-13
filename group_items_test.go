@@ -130,7 +130,7 @@ func TestGroupAddItemsPreservesMetadataBeforeBatchFailure(t *testing.T) {
 			return nil
 		},
 	}
-	ids := make([]string, maxBatchItems+1)
+	ids := make([]string, DefaultBatchSize+1)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("Item%04d", i)
 	}
@@ -138,13 +138,13 @@ func TestGroupAddItemsPreservesMetadataBeforeBatchFailure(t *testing.T) {
 	if !errors.Is(err, io.ErrUnexpectedEOF) || len(items) != len(ids) || wire.calls.Load() != 2 {
 		t.Fatalf("AddItems count=%d calls=%d err=%v", len(items), wire.calls.Load(), err)
 	}
-	for _, item := range items[:maxBatchItems] {
+	for _, item := range items[:DefaultBatchSize] {
 		if item.Error != nil || item.CanonicalType != VTArray|VTR8 ||
 			item.AccessRights != AccessRead {
 			t.Fatalf("lost completed metadata: %+v", item)
 		}
 	}
-	unconfirmed := items[maxBatchItems]
+	unconfirmed := items[DefaultBatchSize]
 	if unconfirmed.Error == nil || unconfirmed.CanonicalType != 0 || unconfirmed.AccessRights != 0 {
 		t.Fatalf("returned unconfirmed metadata: %+v", unconfirmed)
 	}
@@ -246,7 +246,7 @@ func TestGroupRemoveItemsPreservesCompletedBatches(t *testing.T) {
 	for _, failure := range []string{"transport", "missing", "hresult"} {
 		t.Run(failure, func(t *testing.T) {
 			g, persistent, wire := removalTestGroup(t)
-			ids := make([]string, 2001)
+			ids := make([]string, 2*DefaultBatchSize+1)
 			for i := range ids {
 				ids[i] = fmt.Sprintf("P%04d", i)
 				persistent.items[ids[i]] = registeredItem{
@@ -275,10 +275,10 @@ func TestGroupRemoveItemsPreservesCompletedBatches(t *testing.T) {
 			}
 			for i, id := range ids {
 				_, registered := persistent.items[id]
-				if i < 1000 && (out[id] != nil || registered) {
+				if i < DefaultBatchSize && (out[id] != nil || registered) {
 					t.Fatalf("lost confirmed removal: %s %v", id, out[id])
 				}
-				if i >= 1000 && (out[id] == nil || !registered) {
+				if i >= DefaultBatchSize && (out[id] == nil || !registered) {
 					t.Fatalf("unconfirmed removal: %s %v", id, out[id])
 				}
 			}

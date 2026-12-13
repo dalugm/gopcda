@@ -49,6 +49,12 @@ func QualityIsUncertain(q int16) bool { return q&QualityMask == QualityUncertain
 // RPC network interactions. Operation contexts may impose a shorter deadline.
 const DefaultNetworkTimeout = 10 * time.Second
 
+// DefaultBatchSize is the default maximum number of items in one group RPC.
+const DefaultBatchSize = 512
+
+// DefaultBrowsePageSize is the default number of names requested per IEnumString.Next call.
+const DefaultBrowsePageSize = 128
+
 // ServerConfig holds connection parameters for an OPC DA server.
 type ServerConfig struct {
 	Host     string // server hostname or IP
@@ -67,6 +73,15 @@ type ServerConfig struct {
 	// and waits five seconds between failed attempts. Connect returns initial
 	// setup errors directly. In-flight operations, including writes, are never replayed.
 	AutoReconnect bool
+	// BatchSize limits items per RPC for group registration, reads, writes
+	// and removal, including registration after reconnection. Zero uses
+	// DefaultBatchSize. Positive values must fit the OPC DA uint32 item count.
+	// Groups may contain more items. Browsing uses a separate page size.
+	BatchSize int
+	// BrowsePageSize sets how many names to request per page during flat
+	// and hierarchical browsing. Zero uses DefaultBrowsePageSize. Positive
+	// values must fit in a uint32. This does not limit the total results.
+	BrowsePageSize int
 }
 
 func (c ServerConfig) String() string {

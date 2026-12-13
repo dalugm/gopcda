@@ -1,6 +1,7 @@
 package opcda
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -413,10 +414,10 @@ func (c *dcomConn) enumerateItemIDs(
 		return nil, fmt.Errorf("bind IEnumString: %w", err)
 	}
 	defer func() { retErr = errors.Join(retErr, closeRPC(enumConn)) }()
+	pageSize := uint32(cmp.Or(c.cfg.BrowsePageSize, DefaultBrowsePageSize))
 	return collectItemIDs(ctx, func(ctx context.Context) (*enumNextResponse, error) {
-		const count = 500
-		request := &ienumstring.NextRequest{This: orpcThis(), Count: count}
-		r := &enumNextResponse{requested: count}
+		request := &ienumstring.NextRequest{This: orpcThis(), Count: pageSize}
+		r := &enumNextResponse{requested: request.Count}
 		err := enumConn.Invoke(
 			ctx,
 			newOPCOp(request, r),

@@ -9,7 +9,13 @@
 - Browse calls return `ErrBrowsePositionUnknown` when a move cannot be
   confirmed. Further enumeration requires a fresh session. The CLI rejects
   an explicitly empty parent before connecting.
-- Browse stops with an error after three consecutive full pages yield no new IDs.
+- Added `ServerConfig.BrowsePageSize` and CLI `OPCDA_BROWSE_PAGE_SIZE`.
+  Browse requests 128 names per page by default, down from 500. It stops
+  with an error after three consecutive full pages yield no new IDs.
+- Added `ServerConfig.BatchSize` to limit items per group RPC, including
+  registration during recovery. The default changed from 1,000 to 512.
+  Set `BatchSize: 1000` to retain the previous limit. CLI `read` and `poll`
+  accept `OPCDA_BATCH_SIZE`.
 - Fixed automatic reconnection when an item property call reports a session
   failure or cleanup reports a disconnect after an item error or caller cancellation.
 - `AddGroup` rejects invalid names and deadbands before waiting for reconnection.

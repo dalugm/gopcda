@@ -13,7 +13,18 @@ import (
 	opcda "github.com/dalugm/gopcda"
 )
 
-const usage = "usage: opcda resolve PROGID | status | browse [--filter PATTERN] | browse --organization | browse (--branches|--leaves) [--filter PATTERN] [PARENT_ID] | properties ITEM_ID | read [--source cache|device] ITEM_ID... | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]\nConnection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD\nResolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.\nRead source defaults to device. Browse --organization prints flat or hierarchical without enumerating items. Use --branches or --leaves to browse one level. Omit PARENT_ID for the root. Filter syntax depends on the server.\nOptional: OPCDA_TIMEOUT=180s (connect + command), OPCDA_NETWORK_TIMEOUT=10s (per network interaction)\nWrite types: bool, int8/16/32/64, uint8/16/32/64, float32 (default), float64, string, date, currency, decimal, error, int, uint, empty, null"
+var usage = fmt.Sprintf(
+	`usage: opcda resolve PROGID | status | browse [--filter PATTERN] | browse --organization | browse (--branches|--leaves) [--filter PATTERN] [PARENT_ID] | properties ITEM_ID | read [--source cache|device] ITEM_ID... | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]
+Connection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD
+Resolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.
+Read source defaults to device. Browse --organization prints flat or hierarchical without enumerating items. Use --branches or --leaves to browse one level. Omit PARENT_ID for the root. Filter syntax depends on the server.
+Optional: OPCDA_TIMEOUT=180s (connect + command), OPCDA_NETWORK_TIMEOUT=%s (per network interaction)
+OPCDA_BATCH_SIZE=%d (items per RPC for read and poll), OPCDA_BROWSE_PAGE_SIZE=%d (names per browse page)
+Write types: bool, int8/16/32/64, uint8/16/32/64, float32 (default), float64, string, date, currency, decimal, error, int, uint, empty, null`,
+	opcda.DefaultNetworkTimeout,
+	opcda.DefaultBatchSize,
+	opcda.DefaultBrowsePageSize,
+)
 
 type server interface {
 	GetServerStatus(context.Context) (*opcda.ServerStatus, error)

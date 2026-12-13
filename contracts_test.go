@@ -228,8 +228,9 @@ func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
 	c, g, _ := testPersistent()
 	wire := &failingBatchConn{}
 	g.syncConn = wire
-	values := make(map[string]any, 2001)
-	for i := range 2001 {
+	const count = 2*DefaultBatchSize + 1
+	values := make(map[string]any, count)
+	for i := range count {
 		id := fmt.Sprintf("tag%04d", i)
 		g.items[id] = registeredItem{handle: uint32(i + 1), rights: 3}
 		values[id] = float32(i)
@@ -238,14 +239,14 @@ func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
 	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal(err)
 	}
-	for i := range 2001 {
+	for i := range count {
 		e := result[fmt.Sprintf("tag%04d", i)].Error
 		switch {
-		case i < 1000:
+		case i < DefaultBatchSize:
 			if e != nil {
 				t.Fatal(i, e)
 			}
-		case i < 2000:
+		case i < 2*DefaultBatchSize:
 			if !errors.Is(e, ErrWriteOutcomeUnknown) {
 				t.Fatal(i, e)
 			}

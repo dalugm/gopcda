@@ -729,6 +729,81 @@ func TestReconnectDoesNotRetryInitialDial(t *testing.T) {
 	}
 }
 
+func TestConfiguredBatchesAcrossReconnect(t *testing.T) {
+	first, second := newRecoveryTestConn(1), newRecoveryTestConn(10)
+	sessions := []*recoveryTestConn{first, second}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s, err := connect(ctx, ServerConfig{AutoReconnect: true, BatchSize: 2},
+		func(ctx context.Context, cfg ServerConfig) (connection, error) {
+			if len(sessions) == 0 {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			conn := sessions[0]
+			sessions = sessions[1:]
+			conn.cfg = cfg
+			return conn, nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := s.Close(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	g, err := s.AddGroup(ctx, "line", time.Second, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"A", "B", "C", "D", "E"}
+	items, err := g.AddItems(ctx, ids)
+	if err != nil || len(items) != len(ids) || first.wire.calls.Load() != 3 {
+		t.Fatalf(
+			"initial registration: %d items, %d calls, %v",
+			len(items),
+			first.wire.calls.Load(),
+			err,
+		)
+	}
+	close(first.failed)
+	rows, err := g.Read(ctx, SourceCache)
+	if err != nil || len(rows) != len(ids) || second.wire.calls.Load() != 6 {
+		t.Fatalf(
+			"restore and read: %d items, %d calls, %v",
+			len(rows),
+			second.wire.calls.Load(),
+			err,
+		)
+	}
+	values := make(map[string]any, len(ids))
+	for i, id := range ids {
+		if rows[i].ItemID != id || rows[i].Error != nil || rows[i].Value != float32(11+i) {
+			t.Fatalf("restored item %d: %+v", i, rows[i])
+		}
+		values[id] = int32(i)
+	}
+	writes, err := g.Write(ctx, values)
+	if err != nil || len(writes) != len(ids) || second.wire.calls.Load() != 9 {
+		t.Fatalf("write: %v, %d calls, %v", writes, second.wire.calls.Load(), err)
+	}
+	// The test server rejects the second item of each write RPC.
+	for i, id := range ids {
+		if (writes[id] != nil) != (i%2 == 1) {
+			t.Fatalf("misplaced write status for %q: %v", id, writes[id])
+		}
+	}
+	removed, err := g.RemoveItems(ctx, ids)
+	if err != nil || len(removed) != len(ids) || second.wire.calls.Load() != 12 {
+		t.Fatalf("remove: %v, %d calls, %v", removed, second.wire.calls.Load(), err)
+	}
+	rows, err = g.Read(ctx, SourceCache)
+	if err != nil || len(rows) != 0 || second.wire.calls.Load() != 12 {
+		t.Fatalf("empty group read: %v, %v", rows, err)
+	}
+}
+
 func TestReconnectKeepsRegistrationErrorsInTheirOwnBatch(t *testing.T) {
 	first, second := newRecoveryTestConn(1), newRecoveryTestConn(10)
 	s := connectTestSessions(t, true, first, second)
@@ -736,7 +811,7 @@ func TestReconnectKeepsRegistrationErrorsInTheirOwnBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := make([]string, maxBatchItems+1)
+	ids := make([]string, DefaultBatchSize+1)
 	for i := range ids {
 		ids[i] = fmt.Sprint(i)
 	}
@@ -759,7 +834,11 @@ func TestReconnectKeepsRegistrationErrorsInTheirOwnBatch(t *testing.T) {
 		}
 	}
 	close(first.failed)
-	got, err := g.ReadItems(t.Context(), []string{ids[0], ids[1], ids[maxBatchItems]}, SourceCache)
+	got, err := g.ReadItems(
+		t.Context(),
+		[]string{ids[0], ids[1], ids[DefaultBatchSize]},
+		SourceCache,
+	)
 	if err != nil || len(got) != 3 {
 		t.Fatal(got, err)
 	}
@@ -781,16 +860,16 @@ func TestReconnectRestoresOnlyConfirmedBatchMutations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ids := make([]string, maxBatchItems+1)
+			ids := make([]string, DefaultBatchSize+1)
 			for i := range ids {
 				ids[i] = fmt.Sprint(i)
 			}
-			want := ids[:maxBatchItems]
+			want := ids[:DefaultBatchSize]
 			if removing {
 				if _, err = g.AddItems(ctx, ids); err != nil {
 					t.Fatal(err)
 				}
-				want = ids[maxBatchItems:]
+				want = ids[DefaultBatchSize:]
 			}
 			first.wire.failAt = first.wire.calls.Load() + 2
 			if removing {

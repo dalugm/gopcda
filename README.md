@@ -29,7 +29,11 @@ the root. If a position change returns `opcda.ErrBrowsePositionUnknown`, use
 a new session for further browsing. Plain `browse --filter PATTERN`
 requests a flat enumeration. Filter syntax and search cost depend on the server.
 
-Browsing stops with an error if three consecutive full pages add no new IDs.
+Browse requests 128 names per page by default. Set `ServerConfig.BrowsePageSize`
+or `OPCDA_BROWSE_PAGE_SIZE` in the CLI to change the page size. Smaller pages
+require more round trips for the same results and may still require a full
+server-side search. Browsing stops with an error if three consecutive full
+pages add no new IDs.
 
 Query item metadata separately from value reads:
 
@@ -157,6 +161,11 @@ writes: create it with `AddGroup(ctx, name, 500*time.Millisecond,
 deadband)`, register ItemIDs once with `AddItems`, then call `Read` on
 your application's timer.  The group owns and reuses registration
 handles.
+
+Set `ServerConfig.BatchSize` before connecting to limit how many items each
+group RPC sends. Zero uses `opcda.DefaultBatchSize` (512). A read of 1,000
+registered items then uses two requests of 512 and 488 within one group.
+The CLI accepts `OPCDA_BATCH_SIZE` for `read` and `poll`.
 
 - Independent groups can read concurrently. Status queries, group creation
   and group removal take turns on the shared server connection.

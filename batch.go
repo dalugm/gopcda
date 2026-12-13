@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"slices"
 
@@ -12,6 +13,20 @@ import (
 	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
+
+// itemBatches yields matching ranges for the parallel ID, handle and value slices.
+func (c *dcomConn) itemBatches(count int) iter.Seq2[int, int] {
+	size := cmp.Or(c.cfg.BatchSize, DefaultBatchSize)
+	return func(yield func(int, int) bool) {
+		for start := 0; start < count; {
+			end := start + min(size, count-start)
+			if !yield(start, end) {
+				return
+			}
+			start = end
+		}
+	}
+}
 
 func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*Item, error) {
 	g, err := c.acquireGroup(ctx, groupID)
@@ -49,11 +64,11 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 		}
 		return out, err
 	}
-	for start := 0; start < len(pending); start += maxBatchItems {
+	for start, end := range c.itemBatches(len(pending)) {
 		if err := ctx.Err(); err != nil {
 			return fail(pending[start:], err)
 		}
-		chunk := pending[start:min(start+maxBatchItems, len(pending))]
+		chunk := pending[start:end]
 		clients := make([]uint32, len(chunk))
 		for i := range chunk {
 			if g.nextClientHandle == math.MaxUint32 {
@@ -187,11 +202,10 @@ func (c *dcomConn) readLocked(
 		}
 		return partial
 	}
-	for start := 0; start < len(handles); start += maxBatchItems {
+	for start, end := range c.itemBatches(len(handles)) {
 		if err := ctx.Err(); err != nil {
 			return partialResults(), err
 		}
-		end := min(start+maxBatchItems, len(handles))
 		r := &batchReadResponse{count: end - start}
 		if err := invokePersistent(
 			ctx,
@@ -256,7 +270,7 @@ func (c *dcomConn) write(
 		variants = append(variants, variant)
 		result[id] = ItemWriteResult{Error: ErrWriteNotAttempted}
 	}
-	for start := 0; start < len(known); start += maxBatchItems {
+	for start, end := range c.itemBatches(len(known)) {
 		if err := ctx.Err(); err != nil {
 			notSent := errors.Join(ErrWriteNotAttempted, err)
 			for _, id := range known[start:] {
@@ -264,7 +278,6 @@ func (c *dcomConn) write(
 			}
 			return result, err
 		}
-		end := min(start+maxBatchItems, len(known))
 		r := &batchWriteResponse{count: end - start}
 		err := invokePersistent(
 			ctx,

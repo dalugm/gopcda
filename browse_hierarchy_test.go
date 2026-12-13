@@ -11,6 +11,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
+	ienumstring "github.com/oiweiwei/go-msrpc/msrpc/dcom/urlmon/ienumstring/v0"
 	"github.com/oiweiwei/go-msrpc/ndr"
 	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 	browse "github.com/oiweiwei/go-opcda/opc/opcda/iopcbrowseserveraddressspace/v0"
@@ -20,6 +21,8 @@ type hierarchyFixture struct {
 	position              string
 	moves, names, lookups []string
 	queries               []browseQuery
+	pageSizes             []uint32
+	offset                int
 	fullIDs               map[string]string
 	moveErr               error
 	moveHRESULT           int32
@@ -60,6 +63,7 @@ func (c *hierarchyRPC) Invoke(
 			&browse.ChangeBrowsePositionResponse{That: &dcom.ORPCThat{}, Return: f.moveHRESULT},
 		)
 	case *browse.BrowseOPCItemIDsResponse:
+		f.offset = 0
 		var req browse.BrowseOPCItemIDsRequest
 		if err := roundTripBrowseRequest(local, &req); err != nil {
 			return err
@@ -69,8 +73,21 @@ func (c *hierarchyRPC) Invoke(
 			browseQuery{kind: req.BrowseFilterType, parent: f.position, filter: req.FilterCriteria},
 		)
 	case *enumNextResponse:
-		r.values, r.fetched, r.hresult = slices.Clone(f.names), uint32(len(f.names)), 1
-		return nil
+		req := local.req.(*ienumstring.NextRequest)
+		if req.Count == 0 || r.requested != req.Count {
+			return errors.New("unexpected browse page size")
+		}
+		f.pageSizes = append(f.pageSizes, req.Count)
+		n := min(int(req.Count), len(f.names)-f.offset)
+		page := f.names[f.offset : f.offset+n]
+		f.offset += n
+		resp := &ienumstring.NextResponse{
+			That: &dcom.ORPCThat{}, Count: req.Count, Entries: page, Fetched: uint32(n),
+		}
+		if resp.Fetched < req.Count {
+			resp.Return = sFalse
+		}
+		return operationResponse(op, resp)
 	case *browse.GetItemIDResponse:
 		var req browse.GetItemIDRequest
 		if err := roundTripBrowseRequest(local, &req); err != nil {
@@ -128,8 +145,28 @@ func newHierarchyServer(
 	return srv, fixture, state
 }
 
+func TestBrowsePageSize(t *testing.T) {
+	for _, tt := range []struct {
+		size int
+		want []uint32
+	}{
+		{0, []uint32{128}},
+		{2, []uint32{2, 2}},
+		{1, []uint32{1, 1, 1, 1}},
+	} {
+		s, f, _ := newHierarchyServer(t, binding.NamespaceTypeFlat)
+		s.conn.(*objectCleanupConnection).cfg = ServerConfig{BatchSize: 9, BrowsePageSize: tt.size}
+		f.names = []string{"A", "B", "C"}
+		ids, err := s.BrowseItemIDs(t.Context())
+		if err != nil || !slices.Equal(ids, f.names) || !slices.Equal(f.pageSizes, tt.want) {
+			t.Fatalf("size %d: ids=%v requests=%v err=%v", tt.size, ids, f.pageSizes, err)
+		}
+	}
+}
+
 func TestHierarchicalBrowse(t *testing.T) {
 	s, f, state := newHierarchyServer(t, binding.NamespaceTypeHierarchial)
+	s.conn.(*objectCleanupConnection).cfg.BrowsePageSize = 3
 	f.names = []string{"Area", "Area"}
 	f.fullIDs = map[string]string{"Area": "#42"}
 	branches, err := s.BrowseBranches(t.Context(), "", "Area*")
@@ -156,7 +193,8 @@ func TestHierarchicalBrowse(t *testing.T) {
 		{kind: binding.BrowseTypeLeaf, parent: "#42", filter: "Tag*"},
 		{kind: binding.BrowseTypeFlat, filter: "full*"},
 	}
-	if !slices.Equal(f.queries, want) || !slices.Equal(f.moves, []string{"#42", ""}) ||
+	if !slices.Equal(f.pageSizes, []uint32{3, 3, 3, 3}) ||
+		!slices.Equal(f.queries, want) || !slices.Equal(f.moves, []string{"#42", ""}) ||
 		!slices.Equal(f.lookups, []string{"Area", "TagA", "TagB", "TagC"}) ||
 		!state.released || !state.closed["enumerator"] {
 		t.Fatalf("fixture=%+v state=%+v", f, state)

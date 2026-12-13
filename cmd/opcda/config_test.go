@@ -25,6 +25,41 @@ func TestProgIDConnectionConfiguration(t *testing.T) {
 	}
 }
 
+func TestRequestSizeConfiguration(t *testing.T) {
+	for _, tt := range []struct {
+		cmd, key string
+	}{
+		{"read", "OPCDA_BATCH_SIZE"},
+		{"poll", "OPCDA_BATCH_SIZE"},
+		{"browse", "OPCDA_BROWSE_PAGE_SIZE"},
+	} {
+		env := map[string]string{
+			"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid",
+			"OPCDA_BATCH_SIZE": "ignored", "OPCDA_BROWSE_PAGE_SIZE": "ignored",
+		}
+		getenv := func(key string) string { return env[key] }
+		for value, want := range map[string]int{"": 0, "1": 1, "256": 256, "1024": 1024} {
+			env[tt.key] = value
+			cfg, _, err := loadConfig(tt.cmd, getenv)
+			wantBatch, wantPage := want, 0
+			if tt.cmd == "browse" {
+				wantBatch, wantPage = 0, want
+			}
+			if err != nil || cfg.BatchSize != wantBatch || cfg.BrowsePageSize != wantPage {
+				t.Fatalf("%s %s=%q: batch=%d page=%d err=%v",
+					tt.cmd, tt.key, value, cfg.BatchSize, cfg.BrowsePageSize, err)
+			}
+		}
+		for _, value := range []string{"0", "-1", "4294967296", "1.5", "bad"} {
+			env[tt.key] = value
+			_, _, err := loadConfig(tt.cmd, getenv)
+			if err == nil || !strings.Contains(err.Error(), tt.key) {
+				t.Fatalf("%s accepted %s=%q: %v", tt.cmd, tt.key, value, err)
+			}
+		}
+	}
+}
+
 func TestNetworkTimeoutConfiguration(t *testing.T) {
 	for _, tt := range []struct {
 		value string

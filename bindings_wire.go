@@ -109,10 +109,11 @@ func (r *bindingArrayReader) ReadSize(size *uint64) error {
 	}
 	r.first = false
 	if r.properties {
-		if *size > maxBatchItems || (r.count >= 0 && *size != uint64(r.count)) {
+		if *size > maxItemProperties || (r.count >= 0 && *size != uint64(r.count)) {
 			return fmt.Errorf("invalid property array count %d", *size)
 		}
-	} else if r.count < 1 || r.count > maxBatchItems || *size != uint64(r.count) {
+	} else if r.count < 1 || *size != uint64(r.count) {
+		// The actual request length bounds this allocation, even for a short final batch.
 		return fmt.Errorf("batch count %d, expected %d", *size, r.count)
 	}
 	return nil

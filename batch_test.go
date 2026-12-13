@@ -3,7 +3,10 @@ package opcda
 import (
 	"context"
 	"encoding/binary"
+	"math"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
@@ -13,6 +16,78 @@ import (
 	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
+
+func TestItemBatchRanges(t *testing.T) {
+	for _, tt := range []struct {
+		size, count int
+		want        []int
+	}{
+		{0, 512, []int{512}},
+		{0, 1000, []int{512, 488}},
+		{1, 3, []int{1, 1, 1}},
+		{256, 0, nil},
+		{256, 512, []int{256, 256}},
+		{1024, 2049, []int{1024, 1024, 1}},
+	} {
+		c := &dcomConn{cfg: ServerConfig{BatchSize: tt.size}}
+		var sizes []int
+		next := 0
+		for start, end := range c.itemBatches(tt.count) {
+			if start != next || end <= start || end > tt.count {
+				t.Fatalf("invalid range [%d,%d) after %d items", start, end, next)
+			}
+			sizes = append(sizes, end-start)
+			next = end
+		}
+		if next != tt.count || !slices.Equal(sizes, tt.want) {
+			t.Fatalf("size %d, count %d: got %v, want %v", tt.size, tt.count, sizes, tt.want)
+		}
+	}
+}
+
+func TestInvalidRequestSizesBeforeDial(t *testing.T) {
+	invalid := []int{-1}
+	if strconv.IntSize == 64 {
+		tooLarge := int64(math.MaxUint32) + 1
+		invalid = append(invalid, int(tooLarge))
+	}
+	for _, size := range invalid {
+		for name, cfg := range map[string]ServerConfig{
+			"batch size":       {BatchSize: size},
+			"browse page size": {BrowsePageSize: size},
+		} {
+			_, err := connect(
+				t.Context(),
+				cfg,
+				func(context.Context, ServerConfig) (connection, error) {
+					t.Fatalf("invalid %s reached connection setup", name)
+					return nil, nil
+				},
+			)
+			if err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("%s %d: %v", name, size, err)
+			}
+		}
+	}
+}
+
+func TestBatchResponseUsesActualRequestCount(t *testing.T) {
+	const count = 1024
+	wire, err := ndr.Marshal(&syncio.WriteResponse{Count: count, Errors: make([]int32, count)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := &batchWriteResponse{count: count}
+	if err := ndr.Unmarshal(wire, response); err != nil || len(response.errors) != count {
+		t.Fatalf("decoding %d results: got %d, %v", count, len(response.errors), err)
+	}
+	if err := ndr.Unmarshal(wire, &batchWriteResponse{count: 1}); err == nil {
+		t.Fatal("accepted a full batch for a one-item final request")
+	}
+	if err := ndr.Unmarshal(wire[:len(wire)-1], response); err == nil {
+		t.Fatal("accepted a truncated large reply")
+	}
+}
 
 func TestBatchReadDeferredVariants(t *testing.T) {
 	// ORPC, state pointer/count, TWO inline states, then deferred R4 variants,
@@ -99,7 +174,12 @@ func (c *decodedReadConn) Invoke(
 	op dcerpc.Operation,
 	_ ...dcerpc.CallOption,
 ) error {
-	*op.(*opcOp).resp.(*batchReadResponse) = c.response
+	// The benchmark registers consecutive handles starting at one.
+	call := op.(*opcOp)
+	start := int(call.req.(*syncio.ReadRequest).Server[0]) - 1
+	r := call.resp.(*batchReadResponse)
+	r.states = c.response.states[start : start+r.count]
+	r.errors = c.response.errors[start : start+r.count]
 	return nil
 }
 
