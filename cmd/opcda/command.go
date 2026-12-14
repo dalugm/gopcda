@@ -14,6 +14,7 @@ import (
 
 type server interface {
 	GetServerStatus(context.Context) (*opcda.ServerStatus, error)
+	Capabilities(context.Context) (opcda.ServerCapabilities, error)
 	QueryOrganization(context.Context) (opcda.NamespaceOrganization, error)
 	BrowseItemIDsFiltered(context.Context, string) ([]string, error)
 	BrowseBranches(context.Context, string, string) ([]string, error)
@@ -110,6 +111,19 @@ func (cmd *command) execute(ctx context.Context, srv server, out, diagnostics io
 			return err
 		}
 		return runPoll(ctx, cmd.poll, g, out, diagnostics)
+	case "capabilities":
+		caps, err := srv.Capabilities(ctx)
+		if err != nil {
+			return err
+		}
+		encoder := json.NewEncoder(out)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(struct {
+			IOPCBrowseServerAddressSpace bool
+			IOPCItemProperties           bool
+			IOPCBrowse                   bool
+			IOPCItemIO                   bool
+		}{caps.BrowseAddressSpace, caps.ItemProperties, caps.Browse, caps.ItemIO})
 	case "status":
 		status, err := srv.GetServerStatus(ctx)
 		if err != nil {

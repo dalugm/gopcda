@@ -45,7 +45,7 @@ func withServerInterface[T any](
 	}
 	defer cancelRemote()
 	defer func() { retErr = errors.Join(retErr, closeRPC(remote.Conn())) }()
-	refs, queryErr := c.queryInterfaces(ctx, remote, c.serverIPID, iface.iid)
+	refs, queryErr := c.queryInterfaces(ctx, remote, c.serverIPID, interfaceQuery{iid: iface.iid})
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), iface.releaseTimeout)
 		defer cancel()
@@ -94,16 +94,25 @@ func (c *dcomConn) bindRemoteUnknown(
 	return client.IPID(ctx, c.remoteUnknown), cancel, nil
 }
 
-// queryInterfaces returns acquired references in IID order on success. On
-// partial failure the caller must still release every reference returned.
+type interfaceQuery struct {
+	iid       *dcom.IID
+	supported *bool // If set, report E_NOINTERFACE as false instead of failing the call.
+}
+
+// queryInterfaces returns references in IID order, skipping unsupported optional
+// interfaces. Even on partial failure the caller must release all returned references.
 func (c *dcomConn) queryInterfaces(
 	ctx context.Context,
 	remote rem.RemoteUnknownClient,
 	object *dcom.IPID,
-	iids ...*dcom.IID,
+	queries ...interfaceQuery,
 ) ([]*dcom.RemoteInterfaceReference, error) {
 	if object.GUID().IsZero() {
 		return nil, errors.New("missing source interface IPID")
+	}
+	iids := make([]*dcom.IID, len(queries))
+	for i, query := range queries {
+		iids[i] = query.iid
 	}
 	response, err := remote.RemoteQueryInterface(ctx, &rem.RemoteQueryInterfaceRequest{
 		This:            orpcThis(),
@@ -134,10 +143,19 @@ func (c *dcomConn) queryInterfaces(
 	}
 	var refs []*dcom.RemoteInterfaceReference
 	for i, result := range results[:min(len(results), len(iids))] {
+		supported := queries[i].supported
+		if supported != nil && result != nil &&
+			uint32(result.HResult) == hresult.ENointerface.Code {
+			*supported = false
+			continue
+		}
 		ref, refErr := c.queryReference(result)
 		if refErr != nil {
 			err = errors.Join(err, fmt.Errorf("interface %s: %w", iids[i], refErr))
 			continue
+		}
+		if supported != nil {
+			*supported = true
 		}
 		refs = append(refs, ref)
 	}

@@ -274,13 +274,40 @@ calling application.
 ## Other operations
 
 - `server.GetServerStatus(ctx)` queries server status with a per-call deadline.
+- `server.Capabilities(ctx)` checks [four interfaces](#server-capabilities) on the activated server object.
 - `server.QueryOrganization(ctx)` reports `flat` or `hierarchical` without enumerating items.
-- `server.BrowseItemIDs(ctx)` returns sorted, unique DA2 flat browse results.
+- `server.BrowseItemIDs(ctx)` returns sorted, unique ItemIDs from a flat browse.
 - `server.BrowseItemIDsFiltered(ctx, filter)` passes a vendor-specific filter to the server. An empty filter browses all items.
 - `server.BrowseBranches(ctx, parent, filter)` returns full IDs of immediate child branches. Use an empty parent for the root, or pass a previously returned branch ID.
 - `server.BrowseLeaves(ctx, parent, filter)` returns full ItemIDs of immediate leaves. Both hierarchical methods return sorted, unique results. An empty filter selects all children of the requested kind.
 - `server.ReadItem(ctx, itemID)` performs one synchronous device read using a temporary group.
 - `server.ItemProperties(ctx, itemID)` reads advertised properties without creating a group.
+
+### Server capabilities
+
+`Capabilities` sends one `RemQueryInterface` request for all four interfaces
+and releases the references it acquires. It caches the result for the current
+session. After a reconnect, the next call queries the new server object.
+`Connect` and other operations never trigger this check automatically.
+
+| `ServerCapabilities` field | CLI JSON key | Defined in |
+| --- | --- | --- |
+| `BrowseAddressSpace` | `IOPCBrowseServerAddressSpace` | DA 1.x and 2.x |
+| `ItemProperties` | `IOPCItemProperties` | DA 2.x |
+| `Browse` | `IOPCBrowse` | DA 3.0 |
+| `ItemIO` | `IOPCItemIO` | DA 3.0 |
+
+Check the returned error first. Only a per-interface `E_NOINTERFACE` means
+that an interface is unavailable. A failed query or cleanup returns an
+error and leaves the result uncached. Interface availability alone cannot
+establish an exact DA revision, group capabilities or item access rights.
+
+A server can expose interfaces from several DA versions. For example,
+if `Browse` is true and `BrowseAddressSpace` is false, the server exposes
+the DA 3.0 browsing interface but gopcda cannot browse it yet. See the
+[supported operations](../README.md#opc-da-support).
+
+### Browsing and item results
 
 Set `cfg.BrowsePageSize` before calling `Connect` to control how many names
 each `IEnumString.Next` call requests. Zero uses `opcda.DefaultBrowsePageSize`
@@ -419,6 +446,7 @@ export OPCDA_CLSID=YOUR_SERVER_CLSID
 
 go run ./cmd/opcda resolve "Example.Server.1"
 go run ./cmd/opcda status
+go run ./cmd/opcda capabilities
 go run ./cmd/opcda browse
 go run ./cmd/opcda browse --organization
 go run ./cmd/opcda browse --filter 'Pump.*'
@@ -441,6 +469,10 @@ go run ./cmd/opcda poll items.txt 500ms 180 cache
 `poll` counts successful reads by quality in `goodSamples`, `badQualitySamples`,
 `uncertainQualitySamples`, and `reservedQualitySamples`. Item read errors count
 only toward `failedSamples`.
+
+`capabilities` prints a JSON object with the [four server interface names](#server-capabilities).
+It creates no group, enumerates no items and performs no item reads or writes.
+The result does not change which interfaces other commands use.
 
 `browse --organization` queries the address space organization without
 enumerating ItemIDs. It prints `flat` or `hierarchical`. A subsequent
@@ -611,7 +643,8 @@ this package do not need to invoke it.
 - DATE values use `time.Time` at millisecond precision, including property
   timestamps. DATE contains no timezone; UTC is a representation convention.
 - COM object values and custom records are not supported.
-- DA3 browsing, cross-exporter enumeration and subscriptions are not implemented.
+- DA 3.0 `IOPCBrowse` and `IOPCItemIO` support is limited to interface detection.
+- Cross-exporter enumeration, asynchronous I/O and subscriptions are not implemented.
 
 This project is under development and may still contain undiscovered issues.
 

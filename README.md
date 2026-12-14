@@ -1,12 +1,34 @@
 # gopcda
 
-A high-level, pure Go OPC DA 2 client built on
+A high-level, pure Go OPC DA client built on
 [go-opcda](https://github.com/oiweiwei/go-opcda) bindings and
 [go-msrpc](https://github.com/oiweiwei/go-msrpc) RPC/DCOM transport.
 Browse items, read values, and write values synchronously through DCOM
 without a Windows COM runtime or a sidecar. Long-running clients can
 keep using their groups after a disconnect with
 [automatic reconnection](#automatic-reconnection).
+
+## OPC DA support
+
+gopcda uses selected methods from the interfaces defined in OPC DA 2.05a.
+[DA 3.0 retains the group model](https://www.advosol.com/OpcSpecs/OPCDA3.00.pdf#page=22),
+so gopcda can use the same `IOPCSyncIO` interface for group reads and
+writes on servers that expose it.
+
+| Operation | Interfaces used by gopcda | DA 3.0 interfaces detected only |
+| --- | --- | --- |
+| Browse the address space | `IOPCBrowseServerAddressSpace` | `IOPCBrowse` |
+| Read item properties | `IOPCItemProperties` | `IOPCBrowse` |
+| Read and write synchronously | `IOPCSyncIO` on a group | `IOPCItemIO` |
+| Manage groups and items | `IOPCServer`, `IOPCGroupStateMgt`, `IOPCItemMgt` | — |
+
+Run `go run ./cmd/opcda capabilities` or call `server.Capabilities(ctx)`
+to check [four server interfaces](docs/usage.md#server-capabilities).
+This check creates no groups and accesses no items. It does not select a
+protocol version or test group interfaces. For [periodic acquisition](#periodic-acquisition),
+poll a persistent group. Data change subscriptions are not implemented.
+
+## Browsing and item properties
 
 Check the address space organization before browsing a large server:
 
@@ -295,7 +317,7 @@ and write examples. DATE carries no timezone; UTC is a representation
 convention, not inferred from the server.
 
 No COM object values (`VT_UNKNOWN`/`VT_DISPATCH`), custom records
-(`VT_RECORD`), subscriptions, DA3 browsing, or
+(`VT_RECORD`), asynchronous I/O, or
 cross-exporter enumeration. Use complete server ItemIDs; suffixes are
 not inferred.
 
@@ -329,7 +351,7 @@ Source layout:
 | DCOM activation, transport and interface binding | `dcom.go`, `dcom_interfaces.go`, `rpc.go`, `transport.go`, `group_dcom.go`                |
 | Session teardown and object keepalive            | `dcom_lifetime.go`, `keepalive.go`                                                        |
 | Automatic session and group recovery             | `reconnect.go`, `reconnect_group.go` |
-| OPC operations                                   | `read.go`, `write.go`, `batch.go`, `remove.go`, `browse.go`, `properties.go`, `progid.go` |
+| OPC operations                                   | `read.go`, `write.go`, `batch.go`, `remove.go`, `browse.go`, `properties.go`, `capabilities.go`, `progid.go` |
 | Value conversion                                 | `scalar.go`, `array.go`, `date.go`                                                        |
 | NDR encoding and decoding                        | `*_wire.go`, including DCOM object references in `dcom_reference_wire.go`                 |
 | Optional command-line tool                       | `cmd/opcda/`                                                                              |

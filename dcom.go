@@ -32,6 +32,8 @@ type dcomConn struct {
 	serverGate      callGate       // serializes calls on the bound IOPCServer connection
 	browseGate      callGate       // serializes use of this OPC server object's browse position
 	browsePosition  browsePosition // guarded by browseGate
+	capabilityGate  callGate
+	capabilityCache *ServerCapabilities // guarded by capabilityGate
 	groupsMu        sync.Mutex
 	groupOps        sync.WaitGroup
 	pendingRemovals map[int]*iopcserver.RemoveGroupRequest

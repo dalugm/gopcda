@@ -185,8 +185,8 @@ func (c *dcomConn) openPersistentGroup(
 		ctx,
 		g.remoteClient,
 		ref.IPID,
-		iopcSyncIOIID,
-		iopcGroupStateMgtIID,
+		interfaceQuery{iid: iopcSyncIOIID},
+		interfaceQuery{iid: iopcGroupStateMgtIID},
 	)
 	g.refs = append(g.refs, groupRefs...)
 	if err != nil {

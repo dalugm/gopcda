@@ -141,7 +141,12 @@ func (c *dcomConn) withSingleItem(
 	if err != nil {
 		return err
 	}
-	syncRefs, err := c.queryInterfaces(ctx, remote, itemRef.IPID, iopcSyncIOIID)
+	syncRefs, err := c.queryInterfaces(
+		ctx,
+		remote,
+		itemRef.IPID,
+		interfaceQuery{iid: iopcSyncIOIID},
+	)
 	refs = append(refs, syncRefs...)
 	if err != nil {
 		return fmt.Errorf("QueryInterface IOPCSyncIO: %w", err)

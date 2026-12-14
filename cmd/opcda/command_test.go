@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,10 @@ type fakeServer struct {
 
 func (f *fakeServer) GetServerStatus(context.Context) (*opcda.ServerStatus, error) {
 	return &opcda.ServerStatus{VendorInfo: "SUPCON"}, f.err
+}
+
+func (f *fakeServer) Capabilities(context.Context) (opcda.ServerCapabilities, error) {
+	return opcda.ServerCapabilities{BrowseAddressSpace: true, ItemIO: true}, f.err
 }
 
 func (f *fakeServer) QueryOrganization(context.Context) (opcda.NamespaceOrganization, error) {
@@ -120,8 +125,38 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+func TestCapabilitiesCommand(t *testing.T) {
+	for _, probeErr := range []error{nil, errors.New("probe failed")} {
+		f := &fakeServer{err: probeErr}
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"capabilities"}, func(k string) string {
+			return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+		}, &out, io.Discard, func(context.Context, opcda.ServerConfig) (server, error) {
+			return f, nil
+		}, nil)
+		if !errors.Is(err, probeErr) || !f.closed {
+			t.Fatalf("err = %v, closed = %v", err, f.closed)
+		}
+		if probeErr != nil {
+			if out.Len() != 0 {
+				t.Fatalf("unexpected output on error: %s", out.String())
+			}
+			continue
+		}
+		var got map[string]bool
+		want := map[string]bool{
+			"IOPCBrowseServerAddressSpace": true, "IOPCItemProperties": false,
+			"IOPCBrowse": false, "IOPCItemIO": true,
+		}
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || !maps.Equal(got, want) {
+			t.Fatalf("capabilities = %s, err = %v", out.String(), err)
+		}
+	}
+}
+
 func TestCommandsRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 	for _, args := range [][]string{
+		{"capabilities", "extra"},
 		{"read", "--source", "invalid", "A"},
 		{"read", "--source", "cache"},
 		{"browse", "--filter"},

@@ -1,4 +1,4 @@
-// opcda provides discovery, status, browse, read and write commands for the opcda library.
+// opcda provides discovery, server diagnostics, browsing, reading and writing for OPC DA.
 package main
 
 import (

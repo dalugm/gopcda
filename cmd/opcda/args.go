@@ -12,9 +12,10 @@ import (
 )
 
 var usage = fmt.Sprintf(
-	`usage: opcda resolve PROGID | status | browse [--filter PATTERN] | browse --organization | browse (--branches|--leaves) [--filter PATTERN] [PARENT_ID] | properties ITEM_ID | read [--source cache|device] ITEM_ID... | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]
+	`usage: opcda resolve PROGID | status | capabilities | browse [--filter PATTERN] | browse --organization | browse (--branches|--leaves) [--filter PATTERN] [PARENT_ID] | properties ITEM_ID | read [--source cache|device] ITEM_ID... | write ITEM_ID VALUE [TYPE] | poll ITEM_FILE INTERVAL [CYCLES] [cache|device]
 Connection: OPCDA_HOST, OPCDA_CLSID or OPCDA_PROGID, OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD
 Resolve uses the positional ProgID and ignores OPCDA_CLSID and OPCDA_PROGID.
+Capabilities reports DA 2 and DA 3 server interfaces as JSON without browsing or reading items.
 Read source defaults to device. Browse --organization prints flat or hierarchical without enumerating items. Use --branches or --leaves to browse one level. Omit PARENT_ID for the root. Filter syntax depends on the server.
 Optional: OPCDA_TIMEOUT=%ds (connect + command), OPCDA_NETWORK_TIMEOUT=%s (per network interaction)
 OPCDA_BATCH_SIZE=%d (items per RPC for read and poll), OPCDA_BROWSE_PAGE_SIZE=%d (names per browse page)
@@ -70,7 +71,7 @@ func parseCommand(args []string) (*command, error) {
 		if len(cmd.readIDs) == 0 || slices.Contains(cmd.readIDs, "") {
 			return nil, errors.New(usage)
 		}
-	case "status":
+	case "status", "capabilities":
 		if len(params) != 0 {
 			return nil, errors.New(usage)
 		}

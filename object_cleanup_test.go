@@ -31,6 +31,10 @@ type objectCleanupConnection struct {
 	bind interfaceBinder
 }
 
+func (c *objectCleanupConnection) capabilities(ctx context.Context) (ServerCapabilities, error) {
+	return c.capabilitiesWithBind(ctx, c.bind)
+}
+
 func (c *objectCleanupConnection) readItem(ctx context.Context, id string) (*ReadResult, error) {
 	return c.readItemWithBind(ctx, id, c.bind)
 }

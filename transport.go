@@ -9,6 +9,7 @@ import (
 // connection is the internal transport used by Server and Group.
 type connection interface {
 	closeContext(ctx context.Context) error
+	capabilities(ctx context.Context) (ServerCapabilities, error)
 	writeItem(ctx context.Context, id string, value *oaut.Variant) (WriteStatus, error)
 	readItem(ctx context.Context, id string) (*ReadResult, error)
 	queryOrganization(ctx context.Context) (NamespaceOrganization, error)
