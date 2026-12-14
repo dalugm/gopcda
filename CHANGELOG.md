@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Fixed a panic when decoding NDR32 responses that reuse a pointer ID
+  for incompatible types in VARIANTs or OPC item result arrays.
+- Reading a BSTR or VARIANT array now fails if the NDR decoder treats
+  independent elements as aliases. Previously a string could silently
+  become empty.
 - Added `Server.BrowseBranches`, `Server.BrowseLeaves` and the corresponding
   `opcda browse --branches` and `--leaves` options for one-level browsing on
   hierarchical DA2 servers. Both accept a parent branch ID and a server-side

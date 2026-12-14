@@ -397,6 +397,10 @@ are not exposed or written: known payloads are consumed and reported as per-item
 unsupported-value errors, preserving valid siblings and server HRESULTs.
 Malformed or unknown wire encodings can fail the containing RPC.
 
+Some servers use the same nonzero pointer marker for multiple BSTR or VARIANT
+elements. If the NDR decoder aliases those elements, gopcda fails the read
+to avoid returning incorrect values.
+
 ```go
 amount := opcda.Decimal{Lo: 12345, Scale: 2} // 123.45, without float rounding
 reference := opcda.Variant{Type: opcda.VTI4 | opcda.VTByRef, Value: int32(42)}

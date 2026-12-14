@@ -163,7 +163,7 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 		case VTBSTR:
 			value := &oaut.Variant_VarUnion_BSTR{}
 			v.VarUnion.Value = value
-			return readBSTRPointer(r, &value.BSTR, func(p any) { value.BSTR = *p.(**oaut.String) })
+			return readBSTRPointer(r, &value.BSTR, pointerSetter(r, &value.BSTR))
 		case VTError:
 			v.VarUnion.Value = &oaut.Variant_VarUnion_HResult{}
 		case VTBool:
@@ -176,7 +176,7 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 			v.VarUnion.Value = value
 			return r.ReadPointer(
 				&value.VariantPtr,
-				func(p any) { value.VariantPtr = *p.(**oaut.Variant) },
+				pointerSetter(r, &value.VariantPtr),
 				ndr.UnmarshalNDRFunc(func(_ context.Context, r ndr.Reader) error {
 					value.VariantPtr = &oaut.Variant{}
 					return unmarshalReadVariant(ctx, r, value.VariantPtr)
@@ -219,7 +219,7 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 		var present *byte
 		err = r.ReadPointer(
 			&present,
-			func(p any) { present = *p.(**byte) },
+			pointerSetter(r, &present),
 			ndr.UnmarshalNDRFunc(
 				func(_ context.Context, r ndr.Reader) error { present = new(byte); return body.UnmarshalNDR(ctx, r) },
 			),

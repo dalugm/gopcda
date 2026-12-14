@@ -10,6 +10,16 @@ import (
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
+func TestBindingsRejectIncompatiblePointerAliases(t *testing.T) {
+	for _, offset := range []int{32, 64} { // VARIANT and HRESULT array pointers
+		wire := readFixture()
+		copy(wire[offset:offset+4], wire[8:12]) // Item state array ID
+		if err := ndr.Unmarshal(wire, &batchReadResponse{count: 1}); err == nil {
+			t.Fatalf("accepted incompatible pointer at offset %d", offset)
+		}
+	}
+}
+
 func TestBindingsPreserveEmptyBSTR(t *testing.T) {
 	value, err := writeVariant("")
 	if err != nil {

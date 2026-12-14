@@ -14,6 +14,17 @@ import (
 	"github.com/oiweiwei/go-msrpc/ndr"
 )
 
+func TestBYREFRejectsIncompatiblePointerAlias(t *testing.T) {
+	// The outer BYREF marker and the deferred VARIANT pointer share an ID.
+	wire, err := hex.DecodeString("04000000000000000c400000000000000c4000000100000001000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unmarshalTestVariant(wire); err == nil {
+		t.Fatal("accepted a VARIANT pointer aliased to a BYREF marker")
+	}
+}
+
 func TestBYREFRoundTrip(t *testing.T) {
 	for _, value := range []Variant{
 		{Type: 0x4010, Value: int8(-7)},
@@ -26,30 +37,8 @@ func TestBYREFRoundTrip(t *testing.T) {
 		{Type: 0x400c, Value: Variant{Type: 0x4003, Value: int32(-123)}},
 		{Type: 0x400c, Value: Variant{Type: 0x400c, Value: Variant{Type: 3, Value: int32(7)}}},
 	} {
-		v, err := writeVariant(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		wire, err := ndr.Marshal(
-			ndr.MarshalNDRFunc(
-				func(ctx context.Context, w ndr.Writer) error { return marshalWriteVariant(ctx, w, v) },
-			),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got oaut.Variant
-		if err := ndr.Unmarshal(
-			wire,
-			ndr.UnmarshalNDRFunc(
-				func(ctx context.Context, r ndr.Reader) error { return unmarshalReadVariant(ctx, r, &got) },
-			),
-		); err != nil {
-			t.Fatalf("type %x: %v", value.Type, err)
-		}
-		result, err := scalarValue(&got)
-		if err != nil || !reflect.DeepEqual(result, value) {
-			t.Fatalf("got=%#v want=%#v error=%v", result, value, err)
+		if got := valueRoundTrip(t, value); !reflect.DeepEqual(got, value) {
+			t.Fatalf("got=%#v want=%#v", got, value)
 		}
 	}
 }
