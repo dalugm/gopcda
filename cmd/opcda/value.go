@@ -19,10 +19,15 @@ func parseAutomationValue(text, kind string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if value.UTC().Year() < 100 || value.UTC().Year() > 9999 {
-			return nil, errors.New("DATE outside years 100..9999")
+		value = value.UTC()
+		if value.Year() < automation.MinDateYear || value.Year() > automation.MaxDateYear {
+			return nil, fmt.Errorf(
+				"DATE outside years %d..%d",
+				automation.MinDateYear,
+				automation.MaxDateYear,
+			)
 		}
-		return value.UTC(), nil
+		return value, nil
 	case "empty", "null":
 		if kind == "empty" && text == "" {
 			return opcda.Variant{Type: opcda.VTEmpty}, nil
@@ -63,10 +68,14 @@ func parseAutomationValue(text, kind string) (any, error) {
 			return nil, err
 		}
 		if kind == "currency" {
-			if scale > 4 {
-				return nil, errors.New("currency requires at most 4 fractional digits")
+			if scale > automation.CurrencyScale {
+				return nil, fmt.Errorf(
+					"currency requires at most %d fractional digits",
+					automation.CurrencyScale,
+				)
 			}
-			n.Mul(n, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(4-scale)), nil))
+			padding := automation.CurrencyScale - scale
+			n.Mul(n, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(padding)), nil))
 			if negative {
 				n.Neg(n)
 			}

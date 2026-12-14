@@ -16,7 +16,9 @@ import (
 // string so JavaScript consumers do not lose integer precision.
 type Currency int64
 
-func (v Currency) String() string { return fixedDecimal(big.NewInt(int64(v)), 4) }
+func (v Currency) String() string {
+	return fixedDecimal(big.NewInt(int64(v)), automation.CurrencyScale)
+}
 
 // MarshalJSON emits an exact decimal string.
 func (v Currency) MarshalJSON() ([]byte, error) { return json.Marshal(v.String()) }
@@ -188,18 +190,4 @@ func writeExtendedValue(value any, depth int) (*oaut.Variant, error) {
 		return nil, fmt.Errorf("unsupported write type %T", value)
 	}
 	return v, nil
-}
-
-func dateAutomation(value time.Time) (float64, error) {
-	value = value.UTC().Round(time.Millisecond)
-	if value.Year() < 100 || value.Year() > 9999 {
-		return 0, errors.New("DATE outside years 100..9999")
-	}
-	midnight := time.Date(value.Year(), value.Month(), value.Day(), 0, 0, 0, 0, time.UTC)
-	days := (midnight.Unix() - time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC).Unix()) / 86400
-	fraction := float64(value.Sub(midnight)) / float64(24*time.Hour)
-	if days < 0 {
-		return float64(days) - fraction, nil
-	}
-	return float64(days) + fraction, nil
 }

@@ -8,7 +8,10 @@ import (
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 )
 
-const maxArrayElements = 1 << 20
+const (
+	maxArrayDimensions = 32
+	maxArrayElements   = 1 << 20
+)
 
 // ArrayBound describes one SAFEARRAY dimension. Count is the number of elements.
 type ArrayBound struct {
@@ -56,8 +59,8 @@ func arrayLayout(vt uint16) (tag, width uint32, features uint16, err error) {
 }
 
 func arrayCount(bounds []ArrayBound) (int, error) {
-	if len(bounds) == 0 || len(bounds) > 32 {
-		return 0, errors.New("SAFEARRAY requires 1..32 dimensions")
+	if len(bounds) == 0 || len(bounds) > maxArrayDimensions {
+		return 0, fmt.Errorf("SAFEARRAY requires 1..%d dimensions", maxArrayDimensions)
 	}
 	empty := false
 	for _, b := range bounds {
