@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
-	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	props "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemproperties/v0"
 )
@@ -57,7 +56,7 @@ func (c *dcomConn) itemProperties(ctx context.Context, id string) ([]ItemPropert
 func (c *dcomConn) itemPropertiesWithBind(
 	ctx context.Context,
 	id string,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 ) ([]ItemProperty, error) {
 	return withServerInterface(ctx, c, bind, serverInterface{
 		name:           "IOPCItemProperties",

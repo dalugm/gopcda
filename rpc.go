@@ -176,6 +176,8 @@ func bindCleanupTransport(
 	return conn, cancel, nil
 }
 
+type interfaceBinder func(context.Context, *uuid.UUID) (dcerpc.Conn, error)
+
 // Each object interface has its own presentation context and IPID. Separate
 // connections avoid changing the existing IOPCServer connection's context.
 func (c *dcomConn) bindObjectInterface(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {

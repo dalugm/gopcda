@@ -134,7 +134,7 @@ func TestBrowseToleratesOverlappingPages(t *testing.T) {
 func TestBrowseEnumeratorReference(t *testing.T) {
 	// OBJREF_STANDARD for IEnumString, with an empty resolver DUALSTRINGARRAY.
 	obj := make([]byte, 72)
-	copy(obj, "MEOW")
+	binary.LittleEndian.PutUint32(obj, 0x574f454d)
 	binary.LittleEndian.PutUint32(obj[4:], 1)
 	copy(obj[8:], enumStringIID.EncodeBinary())
 	binary.LittleEndian.PutUint32(obj[28:], 1)

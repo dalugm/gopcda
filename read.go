@@ -6,11 +6,11 @@ import (
 	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
-	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	serverbinding "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
+	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 // ReadItem reads one full ItemID from the device using OPC DA 2 synchronous IO.
@@ -40,7 +40,7 @@ func (c *dcomConn) readItem(ctx context.Context, id string) (*ReadResult, error)
 func (c *dcomConn) readItemWithBind(
 	ctx context.Context,
 	id string,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 ) (*ReadResult, error) {
 	var value *ReadResult
 	err := c.withSingleItem(
@@ -70,7 +70,7 @@ func (c *dcomConn) readItemWithBind(
 func (c *dcomConn) withSingleItem(
 	ctx context.Context,
 	id string,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 	action func(dcerpc.Conn, *dcom.IPID, *binding.ItemResult) error,
 ) (retErr error) {
 	if err := c.beginObjectOperation(); err != nil {
@@ -111,7 +111,7 @@ func (c *dcomConn) withSingleItem(
 	}()
 	itemRef, err := decodeStandardReference(
 		group.Unknown.InterfacePointer(),
-		iopcItemMgtIID.GUID().UUID(),
+		itemmgt.ItemManagementSyntaxUUID,
 	)
 	if err != nil {
 		return fmt.Errorf("AddGroup interface: %w", err)
@@ -120,7 +120,7 @@ func (c *dcomConn) withSingleItem(
 		return errors.New("group uses a different object exporter")
 	}
 	refs = append(refs, remoteReference(itemRef))
-	itemConn, err := bind(ctx, iopcItemMgtIID.GUID().UUID())
+	itemConn, err := bind(ctx, itemmgt.ItemManagementSyntaxUUID)
 	if err != nil {
 		return fmt.Errorf("bind IOPCItemMgt: %w", err)
 	}
@@ -146,7 +146,7 @@ func (c *dcomConn) withSingleItem(
 	if err != nil {
 		return fmt.Errorf("QueryInterface IOPCSyncIO: %w", err)
 	}
-	syncConn, err := bind(ctx, iopcSyncIOIID.GUID().UUID())
+	syncConn, err := bind(ctx, syncio.SyncIOSyntaxUUID)
 	if err != nil {
 		return fmt.Errorf("bind IOPCSyncIO: %w", err)
 	}

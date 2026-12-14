@@ -108,8 +108,8 @@ func (c *groupSetupConn) Invoke(
 func groupSetupReference(t *testing.T, flags uint32) *dcom.InterfacePointer {
 	t.Helper()
 	data, err := ndr.Marshal(&dcom.ObjectReference{
-		Signature: []byte("MEOW"),
-		Flags:     1,
+		Signature: []byte(objrefSignature),
+		Flags:     dcom.ObjectReferenceTypeStandard,
 		IID:       iopcItemMgtIID,
 		ObjectReference: &dcom.ObjectReference_ObjectReference{
 			Value: &dcom.ObjectReference_Standard{

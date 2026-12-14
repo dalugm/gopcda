@@ -28,7 +28,7 @@ import (
 // Inject only interface binding; exercise the real operation and deferred cleanup.
 type objectCleanupConnection struct {
 	*dcomConn
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error)
+	bind interfaceBinder
 }
 
 func (c *objectCleanupConnection) readItem(ctx context.Context, id string) (*ReadResult, error) {

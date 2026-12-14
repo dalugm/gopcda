@@ -18,6 +18,11 @@ const sorfNoPing = 0x1000
 // OR_INVALID_SET means the resolver no longer has this ping set.
 const orInvalidSet = 0x778
 
+const (
+	pingInterval = time.Minute
+	pingTimeout  = 10 * time.Second
+)
+
 type objectPinger struct {
 	callGate
 	errMu     sync.RWMutex
@@ -84,7 +89,7 @@ func (c *dcomConn) bindObjectExporter(ctx context.Context) (dcerpc.Conn, error) 
 	auth := newNTLMContext(ctx, c.cfg)
 	conn, err := dcerpc.Dial(auth, c.cfg.Host,
 		transportOptions(c.cfg,
-			dcerpc.WithEndpoint("ncacn_ip_tcp:[135]"), dcerpc.WithMechanism(ssp.NTLM),
+			dcerpc.WithEndpoint(dcomResolverEndpoint), dcerpc.WithMechanism(ssp.NTLM),
 		)...,
 	)
 	if err != nil {
@@ -228,14 +233,14 @@ func (p *objectPinger) remove(ctx context.Context, oid uint64) error {
 
 func (p *objectPinger) run(ctx context.Context) {
 	defer close(p.done)
-	ticker := time.NewTicker(60 * time.Second)
+	ticker := time.NewTicker(pingInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			call, cancel := context.WithTimeout(ctx, 10*time.Second)
+			call, cancel := context.WithTimeout(ctx, pingTimeout)
 			if err := p.acquire(call); err != nil {
 				cancel()
 				continue

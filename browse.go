@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
-	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	ienumstring "github.com/oiweiwei/go-msrpc/msrpc/dcom/urlmon/ienumstring/v0"
 	opcdabinding "github.com/oiweiwei/go-opcda/opc/opcda"
@@ -192,7 +191,7 @@ func (c *dcomConn) browseItemIDs(ctx context.Context, query browseQuery) ([]stri
 func (c *dcomConn) browseItemIDsWithBind(
 	ctx context.Context,
 	query browseQuery,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 ) ([]string, error) {
 	if err := c.browseGate.acquire(ctx); err != nil {
 		return nil, err
@@ -346,7 +345,7 @@ func queryOrganization(
 func withBrowseInterface[T any](
 	ctx context.Context,
 	c *dcomConn,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 	run func(dcerpc.Conn, *dcom.IPID, *[]*dcom.RemoteInterfaceReference) (T, error),
 ) (T, error) {
 	return withServerInterface(ctx, c, bind, serverInterface{
@@ -361,7 +360,7 @@ func withBrowseInterface[T any](
 func (c *dcomConn) enumerateItemIDs(
 	ctx context.Context,
 	query browseQuery,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 	browseConn dcerpc.Conn,
 	ipid *dcom.IPID,
 	refs *[]*dcom.RemoteInterfaceReference,

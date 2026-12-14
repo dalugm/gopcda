@@ -28,7 +28,7 @@ type serverInterface struct {
 func withServerInterface[T any](
 	ctx context.Context,
 	c *dcomConn,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 	iface serverInterface,
 	run func(dcerpc.Conn, *dcom.IPID, *[]*dcom.RemoteInterfaceReference) (T, error),
 ) (value T, retErr error) {
@@ -71,7 +71,7 @@ func withServerInterface[T any](
 // Keep IRemUnknown usable for releasing references after an operation is canceled.
 func (c *dcomConn) bindRemoteUnknown(
 	ctx context.Context,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 ) (rem.RemoteUnknownClient, context.CancelFunc, error) {
 	if c.remoteUnknown.GUID().IsZero() {
 		return nil, nil, errors.New("activation omitted IRemUnknown IPID")
@@ -136,7 +136,7 @@ func (c *dcomConn) queryInterfaces(
 	for i, result := range results[:min(len(results), len(iids))] {
 		ref, refErr := c.queryReference(result)
 		if refErr != nil {
-			err = errors.Join(err, fmt.Errorf("interface %s: %w", iids[i].GUID().UUID(), refErr))
+			err = errors.Join(err, fmt.Errorf("interface %s: %w", iids[i], refErr))
 			continue
 		}
 		refs = append(refs, ref)

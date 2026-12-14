@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
-	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	binding "github.com/oiweiwei/go-opcda/opc/opcda"
@@ -78,7 +77,7 @@ func (c *dcomConn) writeItemWithBind(
 	ctx context.Context,
 	id string,
 	v *oaut.Variant,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 ) (WriteStatus, error) {
 	setupComplete := false
 	acknowledged := false

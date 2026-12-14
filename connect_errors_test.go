@@ -46,8 +46,8 @@ func (c *activationFailureConn) Close(ctx context.Context) error { return c.clos
 func activationResponseFixture(t *testing.T) *iact.RemoteActivationResponse {
 	t.Helper()
 	data, err := ndr.Marshal(&dcom.ObjectReference{
-		Signature: []byte("MEOW"),
-		Flags:     1,
+		Signature: []byte(objrefSignature),
+		Flags:     dcom.ObjectReferenceTypeStandard,
 		IID:       iopcServerIID,
 		ObjectReference: &dcom.ObjectReference_ObjectReference{
 			Value: &dcom.ObjectReference_Standard{

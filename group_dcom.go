@@ -7,11 +7,12 @@ import (
 	"math"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
-	"github.com/oiweiwei/go-msrpc/midl/uuid"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 	statemgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcgroupstatemgt/v0"
+	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	serverbinding "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
+	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
 type registeredItem struct {
@@ -136,7 +137,7 @@ func (c *dcomConn) openPersistentGroup(
 	name string,
 	rate int64,
 	deadband float32,
-	bind func(context.Context, *uuid.UUID) (dcerpc.Conn, error),
+	bind interfaceBinder,
 ) (g *persistentGroup, retErr error) {
 	g = newPersistentGroup()
 	g.bindCtx, g.bindCancel = context.WithCancel(c.rpcCtx)
@@ -169,7 +170,7 @@ func (c *dcomConn) openPersistentGroup(
 	g.rate = response.RevisedUpdateRate
 	ref, err := decodeStandardReference(
 		response.Unknown.InterfacePointer(),
-		iopcItemMgtIID.GUID().UUID(),
+		itemmgt.ItemManagementSyntaxUUID,
 	)
 	if err != nil {
 		return g, err
@@ -193,15 +194,15 @@ func (c *dcomConn) openPersistentGroup(
 	}
 	g.syncIPID = groupRefs[0].IPID
 	g.stateIPID = groupRefs[1].IPID
-	g.itemConn, err = bind(g.bindCtx, iopcItemMgtIID.GUID().UUID())
+	g.itemConn, err = bind(g.bindCtx, itemmgt.ItemManagementSyntaxUUID)
 	if err != nil {
 		return g, err
 	}
-	g.syncConn, err = bind(g.bindCtx, iopcSyncIOIID.GUID().UUID())
+	g.syncConn, err = bind(g.bindCtx, syncio.SyncIOSyntaxUUID)
 	if err != nil {
 		return g, err
 	}
-	g.stateConn, err = bind(g.bindCtx, iopcGroupStateMgtIID.GUID().UUID())
+	g.stateConn, err = bind(g.bindCtx, statemgt.GroupStateManagementSyntaxUUID)
 	if err != nil {
 		return g, err
 	}

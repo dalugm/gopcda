@@ -23,6 +23,9 @@ import (
 	"github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
+// Activation and object pings both use the well-known DCOM resolver endpoint.
+const dcomResolverEndpoint = "ncacn_ip_tcp:[135]"
+
 type dcomConn struct {
 	rpcCtx          context.Context
 	rpcCancel       context.CancelFunc
@@ -99,7 +102,7 @@ func activateWithDial(
 
 	epmConn, err := dial(ctx, cfg.Host,
 		transportOptions(cfg,
-			dcerpc.WithEndpoint("ncacn_ip_tcp:[135]"),
+			dcerpc.WithEndpoint(dcomResolverEndpoint),
 			dcerpc.WithSeal(),
 			dcerpc.WithTargetName(cfg.Host),
 		)...,

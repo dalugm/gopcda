@@ -136,8 +136,16 @@ func shouldReconnect(ctx context.Context, err error) bool {
 	return sessionDisconnected(err)
 }
 
-// RPC_S_SERVER_UNAVAILABLE, OR_INVALID_OXID and OR_INVALID_OID.
-var disconnectRPCStatuses = []uint32{1722, 1910, 1911}
+// Keep the Win32 codes local. Importing erref/win32 registers a global RPC error mapper.
+const (
+	rpcSServerUnavailable = 1722
+	orInvalidOXID         = 1910
+	orInvalidOID          = 1911
+	// HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE).
+	hrServerUnavailable = 0x80070000 | rpcSServerUnavailable
+)
+
+var disconnectRPCStatuses = []uint32{rpcSServerUnavailable, orInvalidOXID, orInvalidOID}
 
 func sessionDisconnected(err error) bool {
 	for _, cause := range []error{
@@ -180,7 +188,7 @@ func hasDisconnectStatus(err error) bool {
 			switch e.Code {
 			case hresult.RpcEDisconnected.Code, hresult.RpcEServerDied.Code,
 				hresult.RpcEServerDiedDne.Code, hresult.CoEObjnotconnected.Code,
-				0x800706ba: // HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE)
+				hrServerUnavailable:
 				return true
 			}
 		}
