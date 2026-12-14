@@ -23,29 +23,29 @@ type pollConfig struct {
 }
 
 func parsePoll(args []string) (*pollConfig, error) {
-	if len(args) < 3 || len(args) > 5 {
+	if len(args) < 2 || len(args) > 4 {
 		return nil, errors.New("usage: opcda poll ITEM_FILE INTERVAL [CYCLES] [cache|device]")
 	}
-	interval, err := time.ParseDuration(args[2])
+	interval, err := time.ParseDuration(args[1])
 	if err != nil || interval < time.Millisecond || interval > time.Hour ||
 		interval%time.Millisecond != 0 {
 		return nil, errors.New("poll interval must be whole milliseconds between 1ms and 1h")
 	}
 	cycles := 20
-	if len(args) >= 4 {
-		cycles, err = strconv.Atoi(args[3])
+	if len(args) >= 3 {
+		cycles, err = strconv.Atoi(args[2])
 		if err != nil || cycles < 1 {
 			return nil, errors.New("poll cycles must be positive")
 		}
 	}
 	source := opcda.SourceCache
-	if len(args) == 5 {
-		source, err = parseReadSource(args[4])
+	if len(args) == 4 {
+		source, err = parseReadSource(args[3])
 		if err != nil {
 			return nil, fmt.Errorf("poll: %w", err)
 		}
 	}
-	data, err := os.ReadFile(args[1])
+	data, err := os.ReadFile(args[0])
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +78,7 @@ func runPoll(
 	out, diagnostics io.Writer,
 ) (retErr error) {
 	defer func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cleanup, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer cancel()
 		retErr = errors.Join(retErr, group.Remove(cleanup))
 	}()

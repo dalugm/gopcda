@@ -120,7 +120,7 @@ func TestCommands(t *testing.T) {
 	}
 }
 
-func TestReadAndBrowseRejectInvalidOptionsBeforeConnecting(t *testing.T) {
+func TestCommandsRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 	for _, args := range [][]string{
 		{"read", "--source", "invalid", "A"},
 		{"read", "--source", "cache"},
@@ -171,8 +171,21 @@ func TestBrowseOneLevel(t *testing.T) {
 	}
 }
 
-func TestValidationAndHelp(t *testing.T) {
-	for _, args := range [][]string{nil, {"other"}, {"read"}, {"read", "A", "B"}, {"browse", "extra"}, {"status"}, {"--help"}} {
+func TestHelpSkipsConfiguration(t *testing.T) {
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}, {"read", "-h"}, {"browse", "--help"}} {
+		var out, diag bytes.Buffer
+		err := run(t.Context(), args, func(string) string {
+			t.Fatal("read configuration for help")
+			return ""
+		}, &out, &diag, nil, nil)
+		if err != nil || out.String() != usage+"\n" || diag.Len() != 0 {
+			t.Fatalf("%v: err=%v out=%q diagnostics=%q", args, err, out.String(), diag.String())
+		}
+	}
+}
+
+func TestValidationBeforeConnecting(t *testing.T) {
+	for _, args := range [][]string{nil, {"other"}, {"read"}, {"read", "A", "B"}, {"browse", "extra"}, {"status"}} {
 		var out, diag bytes.Buffer
 		err := run(
 			context.Background(),
@@ -186,11 +199,7 @@ func TestValidationAndHelp(t *testing.T) {
 			},
 			nil,
 		)
-		if len(args) == 1 && args[0] == "--help" {
-			if err != nil || !strings.Contains(out.String(), "usage:") {
-				t.Fatal(err)
-			}
-		} else if err == nil {
+		if err == nil {
 			t.Fatal("accepted invalid input")
 		}
 	}
@@ -301,14 +310,18 @@ func TestWriteInvalidValuesNeverConnect(t *testing.T) {
 func TestWriteFailureDoesNotRetryOrPrintSuccess(t *testing.T) {
 	var out, diag bytes.Buffer
 	want := errors.New("write denied")
-	f := &fakeServer{err: want}
+	closeErr := errors.New("session cleanup failed")
+	f := &fakeServer{err: want, closeErr: closeErr}
 	err := run(context.Background(), []string{"write", "A", "12.5"}, func(k string) string {
 		if k == "OPCDA_TIMEOUT" || k == "OPCDA_NETWORK_TIMEOUT" {
 			return "180s"
 		}
 		return "x"
 	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
-	if !errors.Is(err, want) || f.writes != 1 || !f.closed || out.Len() != 0 {
+	if !errors.Is(err, want) || !errors.Is(err, closeErr) {
+		t.Fatalf("lost write or cleanup error: %v", err)
+	}
+	if errors.Is(err, opcda.ErrWriteAcknowledged) || f.writes != 1 || !f.closed || out.Len() != 0 {
 		t.Fatalf("%+v %v %s", f, err, out.String())
 	}
 }

@@ -10,6 +10,11 @@ import (
 	opcda "github.com/dalugm/gopcda"
 )
 
+const (
+	defaultCommandTimeout = 180 * time.Second
+	cleanupTimeout        = 10 * time.Second
+)
+
 func loadConfig(
 	command string,
 	getenv func(string) string,
@@ -35,7 +40,7 @@ func loadConfig(
 			"set OPCDA_HOST and either OPCDA_CLSID or OPCDA_PROGID; credentials use OPCDA_DOMAIN, OPCDA_USERNAME and OPCDA_PASSWORD",
 		)
 	}
-	timeout := 180 * time.Second
+	timeout := defaultCommandTimeout
 	if value := getenv("OPCDA_TIMEOUT"); value != "" {
 		var err error
 		timeout, err = time.ParseDuration(value)

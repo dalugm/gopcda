@@ -8,11 +8,40 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	opcda "github.com/dalugm/gopcda"
 )
+
+func TestParsePollCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "items.txt")
+	if err := os.WriteFile(path, []byte("A\nB\nA\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		args   []string
+		cycles int
+		source opcda.ReadSource
+	}{
+		{[]string{"poll", path, "250ms"}, 20, opcda.SourceCache},
+		{[]string{"poll", path, "250ms", "3"}, 3, opcda.SourceCache},
+		{[]string{"poll", path, "250ms", "3", "device"}, 3, opcda.SourceDevice},
+	} {
+		cmd, err := parseCommand(tt.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := cmd.poll
+		if cfg == nil || cfg.interval != 250*time.Millisecond || cfg.cycles != tt.cycles ||
+			cfg.source != tt.source || !slices.Equal(cfg.ids, []string{"A", "B"}) {
+			t.Fatalf("%v: unexpected poll settings: %+v", tt.args, cfg)
+		}
+	}
+}
 
 type fakePollingGroup struct {
 	results []opcda.ReadResult
