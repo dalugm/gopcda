@@ -18,6 +18,15 @@ func valueRoundTrip(t *testing.T, value any) any {
 	if err != nil {
 		t.Fatal(err)
 	}
+	got, err := decodeTestVariant(marshalTestVariant(t, v))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func marshalTestVariant(t testing.TB, v *oaut.Variant) []byte {
+	t.Helper()
 	wire, err := ndr.Marshal(
 		ndr.MarshalNDRFunc(
 			func(ctx context.Context, w ndr.Writer) error { return marshalWriteVariant(ctx, w, v) },
@@ -26,20 +35,26 @@ func valueRoundTrip(t *testing.T, value any) any {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return wire
+}
+
+func unmarshalTestVariant(wire []byte) (*oaut.Variant, error) {
 	var decoded oaut.Variant
-	if err := ndr.Unmarshal(
+	err := ndr.Unmarshal(
 		wire,
 		ndr.UnmarshalNDRFunc(
 			func(ctx context.Context, r ndr.Reader) error { return unmarshalReadVariant(ctx, r, &decoded) },
 		),
-	); err != nil {
-		t.Fatal(err)
-	}
-	got, err := scalarValue(&decoded)
+	)
+	return &decoded, err
+}
+
+func decodeTestVariant(wire []byte) (any, error) {
+	v, err := unmarshalTestVariant(wire)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	return got
+	return scalarValue(v)
 }
 
 func TestArrayAndReferenceTypeMatrix(t *testing.T) {

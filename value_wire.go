@@ -9,7 +9,7 @@ import (
 	"github.com/oiweiwei/go-msrpc/ndr"
 )
 
-// These wrappers keep corrections active in generated SAFEARRAY deferred bodies.
+// Carry the VARIANT context into deferred BSTRs and nested array elements.
 type valueWriter struct {
 	ndr.Writer
 	ctx context.Context
@@ -21,11 +21,14 @@ func (w valueWriter) WritePointer(ptr ndr.Pointer, bodies ...ndr.Marshaler) erro
 		if *p == nil {
 			return w.Writer.WritePointer(nil)
 		}
+		// MarshalNDR fills in BytesCount. Keep the original value unchanged
+		// and reuse its UTF-16 length, independent of any enclosing array size.
+		value := **p
 		return w.Writer.WritePointer(
 			ptr,
-			ndr.MarshalNDRFunc(
-				func(ctx context.Context, w ndr.Writer) error { return writeBSTR(ctx, w, (*p).Data) },
-			),
+			ndr.MarshalNDRFunc(func(_ context.Context, target ndr.Writer) error {
+				return value.MarshalNDR(w.ctx, target)
+			}),
 		)
 	case **oaut.Variant:
 		return w.Writer.WritePointer(

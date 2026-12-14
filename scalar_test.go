@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
@@ -30,19 +31,14 @@ func TestWriteScalarTypes(t *testing.T) {
 		{uint64(math.MaxUint64), 21, math.MaxUint64, 8},
 		{float32(12.5), 4, uint64(math.Float32bits(12.5)), 4},
 		{float64(-12.5), 5, math.Float64bits(-12.5), 8},
+		{Currency(-12345), VTCY, 0xffffffffffffcfc7, 8},
+		{time.Unix(0, 0).UTC(), VTDate, math.Float64bits(25569), 8},
 	} {
 		v, err := writeVariant(tc.value)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := ndr.Marshal(
-			ndr.MarshalNDRFunc(
-				func(ctx context.Context, w ndr.Writer) error { return marshalWriteVariant(ctx, w, v) },
-			),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
+		b := marshalTestVariant(t, v)
 		off := 20
 		if tc.width == 8 {
 			off = 24
@@ -56,16 +52,7 @@ func TestWriteScalarTypes(t *testing.T) {
 			got != tc.bits {
 			t.Fatalf("%T: incorrect VARIANT: %x", tc.value, b)
 		}
-		var decoded oaut.Variant
-		if err := ndr.Unmarshal(
-			b,
-			ndr.UnmarshalNDRFunc(
-				func(ctx context.Context, r ndr.Reader) error { return unmarshalReadVariant(ctx, r, &decoded) },
-			),
-		); err != nil {
-			t.Fatal(err)
-		}
-		value, err := scalarValue(&decoded)
+		value, err := decodeTestVariant(b)
 		if err != nil || !reflect.DeepEqual(value, tc.value) {
 			t.Fatalf("%T round trip: %v, %v", tc.value, value, err)
 		}
@@ -77,11 +64,21 @@ func TestStringVariantWire(t *testing.T) {
 		text  string
 		units []uint16
 	}{
-		{"", nil}, {"a\x00", []uint16{97, 0}}, {"\x00", []uint16{0}}, {"hello", []uint16{'h', 'e', 'l', 'l', 'o'}}, {"a\x00b", []uint16{'a', 0, 'b'}}, {"\U0001f680", []uint16{0xd83d, 0xde80}},
+		{"", nil},
+		{"a\x00", []uint16{'a', 0}},
+		{"\x00", []uint16{0}},
+		{"hello", []uint16{'h', 'e', 'l', 'l', 'o'}},
+		{"a\x00b", []uint16{'a', 0, 'b'}},
+		{"\U0001f680", []uint16{0xd83d, 0xde80}},
+		{"\u03a9\x00\U0001f680\x00", []uint16{0x03a9, 0, 0xd83d, 0xde80, 0}},
 	} {
 		v, err := writeVariant(tc.text)
 		if err != nil {
 			t.Fatal(err)
+		}
+		text := v.VarUnion.GetValue().(*oaut.String)
+		if text.Size != uint32(len(tc.units)) {
+			t.Fatalf("%q: got %d UTF-16 units, want %d", tc.text, text.Size, len(tc.units))
 		}
 		b, err := ndr.Marshal(
 			ndr.MarshalNDRFunc(

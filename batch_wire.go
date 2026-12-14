@@ -26,7 +26,7 @@ func (r *batchAddRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
 	for i, id := range r.ids {
 		// A terminator requests a non-null empty access path from the generator.
 		items[i] = &binding.ItemDefinition{
-			AccessPath: "\x00",
+			AccessPath: ndr.ZeroString,
 			ItemID:     id,
 			Active:     true,
 			Client:     r.clients[i],

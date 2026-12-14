@@ -102,15 +102,25 @@ func TestBSTRWriterIgnoresEnclosingArraySize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	v, err := writeVariant("\u4e2d\x00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := v.VarUnion.GetValue().(*oaut.String)
+	before := *text
 	got, err := ndr.Marshal(ndr.MarshalNDRFunc(func(ctx context.Context, w ndr.Writer) error {
 		ctx = context.WithValue(ctx, ndr.SizeInfo, []uint64{9})
-		return writeBSTR(ctx, w, "\u4e2d\x00")
+		return marshalWriteVariant(ctx, w, v)
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(got, want) {
-		t.Fatalf("BSTR inherited enclosing array count: got=%x want=%x", got, want)
+	if *text != before {
+		t.Fatalf("marshaling changed BSTR from %+v to %+v", before, *text)
+	}
+	// The VARIANT header, union tag and BSTR pointer occupy 24 bytes.
+	if len(got) < 24 || !bytes.Equal(got[24:], want) {
+		t.Fatalf("unexpected VARIANT wire %x, want BSTR payload %x", got, want)
 	}
 }
 

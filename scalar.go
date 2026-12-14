@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/dalugm/gopcda/internal/automation"
@@ -81,15 +80,16 @@ func writeVariantDepth(value any, depth int) (*oaut.Variant, error) {
 		if uint64(len(x)) > math.MaxUint32/2 {
 			return nil, errors.New("write string is too large")
 		}
+		units := ndr.UTF16Len(x)
 		v.VT = VTBSTR
 		v.VarUnion.Value = &oaut.Variant_VarUnion_BSTR{
 			BSTR: &oaut.String{
 				Data:    x,
-				Size:    uint32(len(utf16.Encode([]rune(x)))),
+				Size:    uint32(units),
 				IsEmpty: x == "",
 			},
 		}
-		v.Size = uint32((36 + 2*len(utf16.Encode([]rune(x))) + 7) / 8)
+		v.Size = uint32((36 + 2*units + 7) / 8)
 	default:
 		var err error
 		v, err = writeExtendedValue(value, depth)

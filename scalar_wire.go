@@ -30,26 +30,32 @@ func variantTag(vt uint16) uint32 {
 	return uint32(vt)
 }
 
-// marshalWriteVariant preserves bounded nesting and BYREF scalar layout.
-// BSTR payloads use the upstream encoder with explicit empty-string semantics.
-// The in-memory union uses base arms for BYREF scalar values.
+// marshalWriteVariant keeps nesting bounded across deferred array elements.
 func marshalWriteVariant(ctx context.Context, w ndr.Writer, v *oaut.Variant) error {
-	var err error
-	ctx, err = variantContext(ctx)
+	ctx, err := variantContext(ctx)
 	if err != nil {
 		return err
 	}
 	if v == nil {
 		return errors.New("missing VARIANT")
 	}
-	if v.VarUnion == nil {
-		if v.VT != VTEmpty && v.VT != VTNull {
-			return errors.New("missing VARIANT payload")
-		}
-		normalized := *v
-		normalized.VarUnion = &oaut.Variant_VarUnion{}
-		v = &normalized
+	if v.VT != VTEmpty && v.VT != VTNull && (v.VarUnion == nil || v.VarUnion.Value == nil) {
+		return errors.New("missing VARIANT payload")
 	}
+	if v.VT&VTByRef == 0 {
+		err = v.MarshalNDR(ctx, valueWriter{Writer: w, ctx: ctx})
+	} else {
+		err = marshalByRefVariant(ctx, w, v)
+	}
+	if err != nil {
+		return err
+	}
+	return w.WriteDeferred()
+}
+
+// gopcda stores BYREF values in their base union arms. The outer pointer
+// belongs to the wire representation, including for numeric scalars.
+func marshalByRefVariant(ctx context.Context, w ndr.Writer, v *oaut.Variant) error {
 	if err := w.WriteAlign(8); err != nil {
 		return err
 	}
@@ -67,55 +73,21 @@ func marshalWriteVariant(ctx context.Context, w ndr.Writer, v *oaut.Variant) err
 	if err := w.WriteUnionAlign(8); err != nil {
 		return err
 	}
-	base := v.VT &^ VTByRef
-	body := ndr.MarshalNDRFunc(func(ctx context.Context, w ndr.Writer) error {
-		switch base {
-		case VTEmpty, VTNull:
-			return nil
-		case VTBSTR:
-			value, _ := v.VarUnion.GetValue().(*oaut.String)
-			if value == nil {
-				return w.WritePointer(nil)
-			}
-			return w.WritePointer(
-				value,
-				ndr.MarshalNDRFunc(
-					func(ctx context.Context, w ndr.Writer) error { return writeBSTR(ctx, w, value.Data) },
-				),
-			)
-		case VTVariant:
-			value, ok := v.VarUnion.GetValue().(*oaut.Variant)
-			if !ok || value == nil {
-				return errors.New("missing BYREF VARIANT")
-			}
-			return w.WritePointer(
-				value,
-				ndr.MarshalNDRFunc(
-					func(_ context.Context, w ndr.Writer) error { return marshalWriteVariant(ctx, w, value) },
-				),
-			)
-		default:
-			if v.VarUnion.Value == nil {
-				return errors.New("missing VARIANT payload")
-			}
-			return v.VarUnion.Value.MarshalNDR(ctx, valueWriter{Writer: w, ctx: ctx})
+	return w.WritePointer(v, ndr.MarshalNDRFunc(func(_ context.Context, target ndr.Writer) error {
+		if v.VT != VTByRef|VTVariant {
+			return v.VarUnion.Value.MarshalNDR(ctx, valueWriter{Writer: target, ctx: ctx})
 		}
-	})
-	// Every BYREF arm has an outer unique pointer, including numeric scalars.
-	if v.VT&VTByRef != 0 {
-		err = w.WritePointer(
-			v,
-			ndr.MarshalNDRFunc(
-				func(_ context.Context, w ndr.Writer) error { return body.MarshalNDR(ctx, w) },
-			),
+		inner, ok := v.VarUnion.GetValue().(*oaut.Variant)
+		if !ok || inner == nil {
+			return errors.New("missing BYREF VARIANT")
+		}
+		return target.WritePointer(
+			inner,
+			ndr.MarshalNDRFunc(func(_ context.Context, dst ndr.Writer) error {
+				return marshalWriteVariant(ctx, dst, inner)
+			}),
 		)
-	} else {
-		err = body.MarshalNDR(ctx, w)
-	}
-	if err != nil {
-		return err
-	}
-	return w.WriteDeferred()
+	}))
 }
 
 func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) error {
@@ -265,13 +237,6 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 		return err
 	}
 	return r.ReadDeferred()
-}
-
-func writeBSTR(ctx context.Context, w ndr.Writer, text string) error {
-	value := &oaut.String{Data: text, IsEmpty: text == ""}
-	// An enclosing SAFEARRAY's conformant count is not this BSTR's length.
-	ctx = context.WithValue(ctx, ndr.SizeInfo, struct{}{})
-	return value.MarshalNDR(ctx, w)
 }
 
 func readBSTRPointer(r ndr.Reader, value **oaut.String, setter func(any)) error {
