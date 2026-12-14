@@ -91,16 +91,15 @@ func unknownWrite(err error) error { return fmt.Errorf("%w: %w", ErrWriteOutcome
 
 func unattemptedWrites(values map[string]any, cause error) map[string]ItemWriteResult {
 	result := make(map[string]ItemWriteResult, len(values))
+	notSent := ItemWriteResult{Error: errors.Join(ErrWriteNotAttempted, cause)}
 	for id := range values {
-		result[id] = ItemWriteResult{Error: errors.Join(ErrWriteNotAttempted, cause)}
+		result[id] = notSent
 	}
 	return result
 }
 
 func removalErrors(ids []string, cause error) map[string]error {
 	out := make(map[string]error, len(ids))
-	for _, id := range ids {
-		out[id] = cause
-	}
+	setItemResults(out, ids, cause)
 	return out
 }

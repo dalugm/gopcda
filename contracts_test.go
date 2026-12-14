@@ -203,61 +203,79 @@ func TestReadTransportFailureReleasesGroupGate(t *testing.T) {
 	}
 }
 
-type failingBatchConn struct {
-	dcerpc.Conn
-	calls int
-}
-
-func (c *failingBatchConn) Invoke(
-	ctx context.Context,
-	op dcerpc.Operation,
-	opts ...dcerpc.CallOption,
-) error {
-	c.calls++
-	if c.calls == 2 {
-		return io.ErrUnexpectedEOF
-	}
-	call := op.(*opcOp)
-	req := call.req.(*batchWriteRequest)
-	r := call.resp.(*batchWriteResponse)
-	r.errors = make([]int32, len(req.handles))
-	return nil
-}
-
 func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
-	c, g, _ := testPersistent()
-	wire := &failingBatchConn{}
-	g.syncConn = wire
-	const count = 2*DefaultBatchSize + 1
-	values := make(map[string]any, count)
-	for i := range count {
-		id := fmt.Sprintf("tag%04d", i)
-		g.items[id] = registeredItem{handle: uint32(i + 1), rights: 3}
-		values[id] = float32(i)
-	}
-	result, err := c.write(context.Background(), 1, values)
-	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatal(err)
-	}
-	for i := range count {
-		e := result[fmt.Sprintf("tag%04d", i)].Error
-		switch {
-		case i < DefaultBatchSize:
-			if e != nil {
-				t.Fatal(i, e)
+	for _, failure := range []string{"transport", "missing results", "call HRESULT"} {
+		t.Run(failure, func(t *testing.T) {
+			c, g, wire := testPersistent()
+			g.syncConn = &outcomeBatchConn{
+				batchConn: wire,
+				afterInvoke: func(op dcerpc.Operation, call int32) error {
+					r := op.(*opcOp).resp.(*batchWriteResponse)
+					if call == 1 {
+						clear(r.errors)
+						r.hresult = 0
+						return nil
+					}
+					r.errors = nil
+					switch failure {
+					case "transport":
+						return io.ErrUnexpectedEOF
+					case "call HRESULT":
+						r.hresult = -1
+					}
+					return nil
+				},
 			}
-		case i < 2*DefaultBatchSize:
-			if !errors.Is(e, ErrWriteOutcomeUnknown) {
-				t.Fatal(i, e)
+			const count = 2*DefaultBatchSize + 1
+			values := make(map[string]any, count)
+			for i := range count {
+				id := fmt.Sprintf("tag%04d", i)
+				g.items[id] = registeredItem{handle: uint32(i + 1), rights: 3}
+				values[id] = float32(i)
 			}
-		default:
-			if !errors.Is(e, ErrWriteNotAttempted) {
-				t.Fatal(i, e)
+			result, err := c.write(t.Context(), 1, values)
+			if len(result) != count || wire.calls.Load() != 2 {
+				t.Fatalf("got %d results and %d write calls", len(result), wire.calls.Load())
 			}
-		}
-	}
-	if wire.calls != 2 {
-		t.Fatal("retried or sent later batch", wire.calls)
+			checkFailure := func(id string, err error) {
+				t.Helper()
+				if errors.Is(err, ErrWriteNotAttempted) {
+					t.Fatalf("%s: sent write marked unattempted: %v", id, err)
+				}
+				if failure == "call HRESULT" {
+					hr, ok := errors.AsType[*HRESULTError](err)
+					if !ok || hr.Code != 0xffffffff || hr.ItemID != "" ||
+						errors.Is(err, ErrWriteOutcomeUnknown) {
+						t.Fatalf("%s: lost call HRESULT: %v", id, err)
+					}
+					return
+				}
+				if !errors.Is(err, ErrWriteOutcomeUnknown) {
+					t.Fatalf("%s: expected unknown write outcome: %v", id, err)
+				}
+				if failure == "transport" && !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatalf("%s: lost transport cause: %v", id, err)
+				}
+			}
+			checkFailure("operation", err)
+			for i := range count {
+				id := fmt.Sprintf("tag%04d", i)
+				itemErr := result[id].Error
+				switch {
+				case i < DefaultBatchSize:
+					if itemErr != nil {
+						t.Fatalf("%s: lost completed write: %v", id, itemErr)
+					}
+				case i < 2*DefaultBatchSize:
+					checkFailure(id, itemErr)
+				default:
+					if !errors.Is(itemErr, ErrWriteNotAttempted) ||
+						errors.Is(itemErr, ErrWriteOutcomeUnknown) {
+						t.Fatalf("%s: unexpected unsent outcome: %v", id, itemErr)
+					}
+				}
+			}
+		})
 	}
 }
 

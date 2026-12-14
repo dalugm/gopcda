@@ -59,9 +59,7 @@ func (g *groupRegistration) restore(ctx context.Context, c connection) error {
 	// A failure before batching may return no items. Otherwise AddItems
 	// already associates each error with the affected registrations.
 	if err != nil {
-		for _, id := range g.ids {
-			g.items[id] = err
-		}
+		setItemResults(g.items, g.ids, err)
 	}
 	for _, item := range items {
 		if item != nil {

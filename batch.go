@@ -28,6 +28,12 @@ func (c *dcomConn) itemBatches(count int) iter.Seq2[int, int] {
 	}
 }
 
+func setItemResults[T any](dst map[string]T, ids []string, result T) {
+	for _, id := range ids {
+		dst[id] = result
+	}
+}
+
 func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*Item, error) {
 	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
@@ -273,9 +279,7 @@ func (c *dcomConn) write(
 	for start, end := range c.itemBatches(len(known)) {
 		if err := ctx.Err(); err != nil {
 			notSent := errors.Join(ErrWriteNotAttempted, err)
-			for _, id := range known[start:] {
-				result[id] = ItemWriteResult{Error: notSent}
-			}
+			setItemResults(result, known[start:], ItemWriteResult{Error: notSent})
 			return result, err
 		}
 		r := &batchWriteResponse{count: end - start}
@@ -291,24 +295,16 @@ func (c *dcomConn) write(
 				resp: r,
 			},
 		)
-		if err != nil {
-			for _, id := range known[start:end] {
-				result[id] = ItemWriteResult{Error: unknownWrite(err)}
-			}
-			return result, unknownWrite(err)
-		}
-		if r.hresult < 0 {
+		switch {
+		case err != nil:
+			err = unknownWrite(err)
+		case r.hresult < 0:
 			err = hresultError("Write", "", r.hresult)
-			for _, id := range known[start:end] {
-				result[id] = ItemWriteResult{Error: err}
-			}
-			return result, err
-		}
-		if len(r.errors) != end-start {
+		case len(r.errors) != end-start:
 			err = unknownWrite(errors.New("Write: missing item results"))
-			for _, id := range known[start:end] {
-				result[id] = ItemWriteResult{Error: err}
-			}
+		}
+		if err != nil {
+			setItemResults(result, known[start:end], ItemWriteResult{Error: err})
 			return result, err
 		}
 		for i, id := range known[start:end] {

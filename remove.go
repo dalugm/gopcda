@@ -29,9 +29,7 @@ func (c *dcomConn) removeItems(
 	}
 	for start, end := range c.itemBatches(len(pending)) {
 		if err := ctx.Err(); err != nil {
-			for _, id := range pending[start:] {
-				out[id] = err
-			}
+			setItemResults(out, pending[start:], err)
 			return out, err
 		}
 		chunk := pending[start:end]
