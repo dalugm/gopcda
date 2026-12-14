@@ -12,3 +12,6 @@ test:
 
 build:
     go build ./...
+
+fuzz:
+    go test -run='^$' -fuzz='^FuzzVariantNDR$' -fuzztime=15s -parallel=2 .

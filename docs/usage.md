@@ -617,11 +617,13 @@ This project is under development and may still contain undiscovered issues.
 
 ## Development
 
-Use golangci-lint v2 (validated with 2.13.2). Tests run offline by default.
+Use the Go version in `go.mod` and golangci-lint v2 (tested with v2.16.0).
+Tests run offline by default.
 
 ```sh
 just fmt    # gofumpt and goimports
 just check  # lint, race tests, and build
+just fuzz   # mutate VARIANT and SAFEARRAY inputs for 15 seconds
 ```
 
 Without just:
@@ -631,7 +633,12 @@ golangci-lint fmt ./...
 golangci-lint run ./...
 go test -race ./...
 go build ./...
+go test -run='^$' -fuzz='^FuzzVariantNDR$' -fuzztime=15s -parallel=2 .
 ```
+
+Ordinary tests replay the fuzz seeds. For a longer local run, increase
+`-fuzztime`. Keep a regression test for each failure after reducing it to
+the smallest useful input.
 
 The optional live test requires connection variables and a file containing exactly
 1,000 complete ItemIDs. It reads values and does not write them:
