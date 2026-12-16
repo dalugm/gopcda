@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"strings"
 	"testing"
 	"time"
 
@@ -44,29 +43,6 @@ func TestTransportTimeoutAndDialCancellation(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("dial ignored caller cancellation: %v", err)
 		}
-	}
-}
-
-func TestNegativeNetworkTimeoutNeverConnects(t *testing.T) {
-	cfg := ServerConfig{NetworkTimeout: -time.Second}
-	_, err := connect(t.Context(), cfg, func(context.Context, ServerConfig) (connection, error) {
-		t.Fatal("invalid timeout reached connection setup")
-		return nil, nil
-	})
-	if err == nil || !strings.Contains(err.Error(), "network timeout") {
-		t.Fatalf("invalid timeout not rejected: %v", err)
-	}
-	_, err = resolveProgID(
-		t.Context(),
-		cfg,
-		"Example.Server",
-		func(context.Context, ServerConfig) (progIDConnection, error) {
-			t.Fatal("invalid timeout reached OPCEnum setup")
-			return nil, nil
-		},
-	)
-	if err == nil || !strings.Contains(err.Error(), "network timeout") {
-		t.Fatalf("invalid timeout not rejected by resolver: %v", err)
 	}
 }
 

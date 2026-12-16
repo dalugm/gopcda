@@ -91,6 +91,19 @@ type readOutput struct {
 	TimestampMs        int64           `json:"timestampMs"`
 }
 
+func qualityClass(q int16) string {
+	switch {
+	case opcda.QualityIsGood(q):
+		return "good"
+	case opcda.QualityIsUncertain(q):
+		return "uncertain"
+	case opcda.QualityIsBad(q):
+		return "bad"
+	default:
+		return "reserved"
+	}
+}
+
 func formatReadResult(r *opcda.ReadResult) (readOutput, error) {
 	value, err := json.Marshal(r.Value)
 	if err != nil {

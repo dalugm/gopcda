@@ -359,7 +359,10 @@ Source layout:
 
 | Area                                             | Files                                                                                     |
 |--------------------------------------------------|-------------------------------------------------------------------------------------------|
-| Public session, group and value contracts        | `opcda.go`, `server.go`, `group.go`, `value.go`, `quality.go`, `vartype.go`               |
+| Package overview and shared ItemID validation    | `opcda.go` |
+| Connection options, validation and defaults     | `config.go` |
+| Session and group lifecycle                     | `server.go`, `group.go` |
+| Values, quality codes and types                 | `value.go`, `quality.go`, `vartype.go` |
 | Shared error types and error handling            | `errors.go`; operation-specific context stays at the call site                            |
 | DCOM activation, transport and interface binding | `dcom.go`, `dcom_interfaces.go`, `rpc.go`, `transport.go`, `group_dcom.go`                |
 | Session teardown and object keepalive            | `dcom_lifetime.go`, `keepalive.go`                                                        |

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,6 +27,14 @@ type propertyOutput struct {
 	QualityDescription string          `json:"qualityDescription,omitempty"`
 	AccessRights       []string        `json:"accessRights,omitzero"`
 	errorOutput
+}
+
+func runProperties(ctx context.Context, srv server, id string, out io.Writer) error {
+	properties, err := srv.ItemProperties(ctx, id)
+	if err != nil && properties == nil {
+		return err
+	}
+	return errors.Join(err, printProperties(out, id, properties))
 }
 
 func printProperties(out io.Writer, id string, properties []opcda.ItemProperty) error {

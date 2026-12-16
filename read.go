@@ -13,6 +13,33 @@ import (
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
+// ReadSource selects the source of a synchronous group read.
+// Its zero value is invalid; choose SourceCache or SourceDevice explicitly.
+type ReadSource uint32
+
+const (
+	// SourceCache reads the OPC server's cache.
+	SourceCache ReadSource = 1
+	// SourceDevice requests a read from the device.
+	SourceDevice ReadSource = 2
+)
+
+func (s ReadSource) validate() error {
+	if s != SourceCache && s != SourceDevice {
+		return fmt.Errorf("opcda: invalid read source %d", s)
+	}
+	return nil
+}
+
+// ReadResult holds the result of a single item read.
+type ReadResult struct {
+	ItemID            string
+	Value             any // Standard scalars, time.Time, Currency, Decimal, ErrorCode, Array, Variant, or nil.
+	Quality           int16
+	SourceTimestampMs int64 // Server timestamp in Unix milliseconds; not proof of fresh device sampling.
+	Error             error `json:"-"` // Per-item failure; inspect before using the value, quality or timestamp.
+}
+
 // ReadItem reads one full ItemID from the device using OPC DA 2 synchronous IO.
 // It creates a temporary group and removes it before returning. Bad/uncertain
 // quality is returned unchanged: callers must check QualityIsGood(result.Quality).

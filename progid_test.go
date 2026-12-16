@@ -165,38 +165,3 @@ func TestResolveProgIDLifecycle(t *testing.T) {
 		}
 	}
 }
-
-func TestServerIdentificationPrecedence(t *testing.T) {
-	calls := 0
-	resolve := func(_ context.Context, _ ServerConfig, name string) (string, error) {
-		calls++
-		if name != "Vendor.Server.1" {
-			t.Fatal(name)
-		}
-		return opcEnumCLSID, nil
-	}
-	cfg, err := resolveServerConfig(
-		context.Background(),
-		ServerConfig{CLSID: "explicit", ProgID: "ignored"},
-		resolve,
-	)
-	if err != nil || cfg.CLSID != "explicit" || calls != 0 {
-		t.Fatalf("explicit CLSID resolved: %v %v", cfg, err)
-	}
-	cfg, err = resolveServerConfig(
-		context.Background(),
-		ServerConfig{ProgID: "Vendor.Server.1"},
-		resolve,
-	)
-	if err != nil || cfg.CLSID != opcEnumCLSID || calls != 1 {
-		t.Fatalf("ProgID not resolved: %v %v", cfg, err)
-	}
-	if _, err := resolveServerConfig(
-		context.Background(),
-		ServerConfig{},
-		resolve,
-	); err == nil ||
-		calls != 1 {
-		t.Fatal("missing identifier reached resolver")
-	}
-}

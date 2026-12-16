@@ -1,5 +1,30 @@
 package opcda
 
+// Quality bits (OPC DA quality specification).
+const (
+	QualityMask      = 0xC0
+	QualityBad       = 0x00
+	QualityUncertain = 0x40
+	QualityGood      = 0xC0
+
+	QualityBadConfigError    = 0x04
+	QualityBadNotConnected   = 0x08
+	QualityBadDeviceFailure  = 0x0C
+	QualityBadLastValue      = 0x14
+	QualityBadCommFailure    = 0x18
+	QualityBadOutOfService   = 0x1C
+	QualityGoodLocalOverride = 0xD8
+)
+
+// QualityIsGood reports whether the quality class is Good.
+func QualityIsGood(q int16) bool { return q&QualityMask == QualityGood }
+
+// QualityIsBad reports whether the quality class is Bad.
+func QualityIsBad(q int16) bool { return q&QualityMask == QualityBad }
+
+// QualityIsUncertain reports whether the quality class is Uncertain.
+func QualityIsUncertain(q int16) bool { return q&QualityMask == QualityUncertain }
+
 // OPC DA quality is a 16-bit WORD. From most to least significant bit:
 //
 //     VVVVVVVV QQ SSSS LL

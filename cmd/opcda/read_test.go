@@ -265,3 +265,16 @@ func TestBatchReadKeepsRegistrationFailuresOnCallError(t *testing.T) {
 		t.Fatalf("rows=%+v, error=%v", rows, err)
 	}
 }
+
+func TestReadFailureClosesAndPrintsNoResult(t *testing.T) {
+	var out, diag bytes.Buffer
+	want := errors.New("unknown item")
+	f := &fakeServer{err: want}
+	err := run(context.Background(), []string{"read", "missing"}, func(k string) string {
+		return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
+	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
+
+	if !errors.Is(err, want) || !f.closed || out.Len() != 0 {
+		t.Fatalf("err=%v closed=%v output=%q", err, f.closed, out.String())
+	}
+}

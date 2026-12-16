@@ -104,11 +104,7 @@ func run(
 func (cmd *command) execute(ctx context.Context, srv server, out, diagnostics io.Writer) error {
 	switch cmd.name {
 	case "properties":
-		properties, err := srv.ItemProperties(ctx, cmd.itemID)
-		if err != nil && properties == nil {
-			return err
-		}
-		return errors.Join(err, printProperties(out, cmd.itemID, properties))
+		return runProperties(ctx, srv, cmd.itemID, out)
 	case "watch":
 		return cmd.runWatch(ctx, srv, out, diagnostics)
 	case "capabilities":
@@ -146,25 +142,4 @@ func (cmd *command) execute(ctx context.Context, srv server, out, diagnostics io
 	default:
 		return fmt.Errorf("unknown server command %q", cmd.name)
 	}
-}
-
-func runWrite(ctx context.Context, srv server, id string, value any, out io.Writer) error {
-	status, err := srv.WriteItemWithStatus(ctx, id, value)
-	if err != nil && !errors.Is(err, opcda.ErrWriteAcknowledged) {
-		return err
-	}
-	outputErr := json.NewEncoder(out).Encode(struct {
-		ItemID       string `json:"itemId"`
-		Value        any    `json:"value"`
-		Type         string `json:"type"`
-		Acknowledged bool   `json:"acknowledged"`
-		Clamped      bool   `json:"clamped,omitempty"`
-	}{id, value, fmt.Sprintf("%T", value), true, status == opcda.WriteClamped})
-	if outputErr != nil {
-		if err == nil {
-			err = opcda.ErrWriteAcknowledged
-		}
-		return errors.Join(err, fmt.Errorf("output write confirmation: %w", outputErr))
-	}
-	return err
 }

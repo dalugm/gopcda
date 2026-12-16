@@ -163,12 +163,12 @@ func (s *watchSummary) recordSamples(values []opcda.ReadResult) {
 			}
 			continue
 		}
-		switch qualityClass(v.Quality) {
-		case "good":
+		switch v.Quality & opcda.QualityMask {
+		case opcda.QualityGood:
 			s.Good++
-		case "bad":
+		case opcda.QualityBad:
 			s.Bad++
-		case "uncertain":
+		case opcda.QualityUncertain:
 			s.Uncertain++
 		default:
 			s.Reserved++

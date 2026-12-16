@@ -49,8 +49,8 @@ func resolveProgID(
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if cfg.NetworkTimeout < 0 {
-		return "", errors.New("opcda: network timeout must not be negative")
+	if err := cfg.validateNetworkTimeout(); err != nil {
+		return "", err
 	}
 	if strings.TrimSpace(progID) == "" || strings.ContainsRune(progID, 0) ||
 		!utf8.ValidString(progID) {
@@ -82,23 +82,4 @@ func (c *dcomConn) lookupProgID(ctx context.Context, progID string) (string, err
 		return "", fmt.Errorf("OPCEnum CLSIDFromProgID %q: %w", progID, err)
 	}
 	return resolvedCLSID(progID, resp)
-}
-
-func resolveServerConfig(
-	ctx context.Context,
-	cfg ServerConfig,
-	resolve func(context.Context, ServerConfig, string) (string, error),
-) (ServerConfig, error) {
-	if cfg.CLSID != "" {
-		return cfg, nil
-	}
-	if cfg.ProgID == "" {
-		return cfg, errors.New("dcom: CLSID or ProgID is required")
-	}
-	id, err := resolve(ctx, cfg, cfg.ProgID)
-	if err != nil {
-		return cfg, err
-	}
-	cfg.CLSID = id
-	return cfg, nil
 }

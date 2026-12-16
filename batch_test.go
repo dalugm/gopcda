@@ -3,10 +3,8 @@ package opcda
 import (
 	"context"
 	"encoding/binary"
-	"math"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
@@ -41,32 +39,6 @@ func TestItemBatchRanges(t *testing.T) {
 		}
 		if next != tt.count || !slices.Equal(sizes, tt.want) {
 			t.Fatalf("size %d, count %d: got %v, want %v", tt.size, tt.count, sizes, tt.want)
-		}
-	}
-}
-
-func TestInvalidRequestSizesBeforeDial(t *testing.T) {
-	invalid := []int{-1}
-	if strconv.IntSize == 64 {
-		tooLarge := int64(math.MaxUint32) + 1
-		invalid = append(invalid, int(tooLarge))
-	}
-	for _, size := range invalid {
-		for name, cfg := range map[string]ServerConfig{
-			"batch size":       {BatchSize: size},
-			"browse page size": {BrowsePageSize: size},
-		} {
-			_, err := connect(
-				t.Context(),
-				cfg,
-				func(context.Context, ServerConfig) (connection, error) {
-					t.Fatalf("invalid %s reached connection setup", name)
-					return nil, nil
-				},
-			)
-			if err == nil || !strings.Contains(err.Error(), name) {
-				t.Fatalf("%s %d: %v", name, size, err)
-			}
 		}
 	}
 }

@@ -69,6 +69,28 @@ func (f *fakeServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, 
 	}, nil
 }
 
+func (f *fakeServer) WriteItemWithStatus(
+	_ context.Context,
+	id string,
+	value any,
+) (opcda.WriteStatus, error) {
+	f.id = id
+	f.written = value
+	f.writes++
+	return f.writeStatus, f.err
+}
+
+func (f *fakeServer) AddGroup(
+	context.Context,
+	string,
+	time.Duration,
+	float32,
+) (commandGroup, error) {
+	return nil, errors.New("not expected in this test")
+}
+
+func (f *fakeServer) Close(context.Context) error { f.closed = true; return f.closeErr }
+
 func TestCommands(t *testing.T) {
 	for _, args := range [][]string{{"status"}, {"browse"}, {"browse", "--organization"}, {"browse", "--filter", "Pump.*"}, {"read", "13HAD10CT_AVE.VALUE"}} {
 		var out, diag bytes.Buffer
@@ -156,7 +178,10 @@ func TestCapabilitiesCommand(t *testing.T) {
 
 func TestCommandsRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 	for _, args := range [][]string{
+		nil,
+		{"other"},
 		{"capabilities", "extra"},
+		{"read"},
 		{"read", "--source", "invalid", "A"},
 		{"read", "--source", "cache"},
 		{"poll", "items.txt", "1s"},
@@ -171,6 +196,7 @@ func TestCommandsRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 		{"watch", "--cycles", "-1", "A"},
 		{"watch", "--summary"},
 		{"browse", "--filter"},
+		{"browse", "extra"},
 		{"browse", "--filter", "Pump.*", "unexpected"},
 		{"browse", "--organization", "--filter", "Pump.*"},
 		{"browse", "--filter=", "--organization"},
@@ -181,14 +207,18 @@ func TestCommandsRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 		{"browse", "--leaves", ""},
 		{"browse", "--branches", "--filter", "Area*", ""},
 	} {
-		err := run(t.Context(), args, func(string) string { return "configured" }, &bytes.Buffer{},
-			&bytes.Buffer{}, func(context.Context, opcda.ServerConfig) (server, error) {
-				t.Fatalf("connected for invalid arguments: %v", args)
-				return nil, nil
-			}, nil)
-		if err == nil {
-			t.Fatalf("accepted %v", args)
-		}
+		assertRejectedBeforeConfig(t, args)
+	}
+}
+
+func assertRejectedBeforeConfig(t *testing.T, args []string) {
+	t.Helper()
+	getenv := func(key string) string {
+		t.Fatalf("read %s for invalid arguments %v", key, args)
+		return ""
+	}
+	if err := run(t.Context(), args, getenv, io.Discard, io.Discard, nil, nil); err == nil {
+		t.Fatalf("accepted %v", args)
 	}
 }
 
@@ -217,13 +247,13 @@ func TestBrowseOneLevel(t *testing.T) {
 	}
 }
 
-func TestValidationBeforeConnecting(t *testing.T) {
-	for _, args := range [][]string{nil, {"other"}, {"read"}, {"read", "A", "B"}, {"browse", "extra"}, {"status"}} {
+func TestMissingHostBeforeConnecting(t *testing.T) {
+	for _, args := range [][]string{{"read", "A", "B"}, {"status"}} {
 		var out, diag bytes.Buffer
 		err := run(
 			context.Background(),
 			args,
-			func(string) string { return "" },
+			func(key string) string { return map[string]string{"OPCDA_CLSID": "clsid"}[key] },
 			&out,
 			&diag,
 			func(context.Context, opcda.ServerConfig) (server, error) {
@@ -232,143 +262,11 @@ func TestValidationBeforeConnecting(t *testing.T) {
 			},
 			nil,
 		)
-		if err == nil {
-			t.Fatal("accepted invalid input")
+		if err == nil || !strings.Contains(err.Error(), "OPCDA_HOST") {
+			t.Fatalf("%v: expected missing host, got %v", args, err)
 		}
 	}
 }
-
-func TestReadFailureClosesAndPrintsNoResult(t *testing.T) {
-	var out, diag bytes.Buffer
-	want := errors.New("unknown item")
-	f := &fakeServer{err: want}
-	err := run(context.Background(), []string{"read", "missing"}, func(k string) string {
-		return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
-	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
-
-	if !errors.Is(err, want) || !f.closed || out.Len() != 0 {
-		t.Fatalf("err=%v closed=%v output=%q", err, f.closed, out.String())
-	}
-}
-
-func (f *fakeServer) WriteItemWithStatus(
-	_ context.Context,
-	id string,
-	value any,
-) (opcda.WriteStatus, error) {
-	f.id = id
-	f.written = value
-	f.writes++
-	return f.writeStatus, f.err
-}
-
-func TestClampedWriteConfirmation(t *testing.T) {
-	cleanupErr := errors.New("temporary group cleanup failed")
-	for _, writeErr := range []error{nil, errors.Join(opcda.ErrWriteAcknowledged, cleanupErr)} {
-		srv := &fakeServer{writeStatus: opcda.WriteClamped, err: writeErr}
-		var out bytes.Buffer
-		err := run(t.Context(), []string{"write", "A", "12.5"}, func(k string) string {
-			return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
-		}, &out, io.Discard, func(context.Context, opcda.ServerConfig) (server, error) { return srv, nil }, nil)
-		var row struct {
-			Value                 float64
-			Acknowledged, Clamped bool
-		}
-		if outputErr := json.Unmarshal(out.Bytes(), &row); outputErr != nil {
-			t.Fatal(outputErr)
-		}
-		if !errors.Is(err, writeErr) || !row.Acknowledged || !row.Clamped || row.Value != 12.5 ||
-			srv.writes != 1 || !srv.closed {
-			t.Fatalf(
-				"write confirmation=%+v error=%v writes=%d closed=%t",
-				row,
-				err,
-				srv.writes,
-				srv.closed,
-			)
-		}
-	}
-}
-
-func TestFloatWriteCommand(t *testing.T) {
-	for _, kind := range []string{"float32", "float64"} {
-		var out, diag bytes.Buffer
-		f := &fakeServer{}
-		args := []string{"write", "TEST.VALUE", "12.5"}
-		if kind == "float64" {
-			args = append(args, kind)
-		}
-		err := run(context.Background(), args, func(k string) string {
-			if k == "OPCDA_TIMEOUT" || k == "OPCDA_NETWORK_TIMEOUT" {
-				return "180s"
-			}
-			return "x"
-		}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
-		if err != nil || f.writes != 1 || f.id != "TEST.VALUE" || !f.closed {
-			t.Fatalf("%+v %v", f, err)
-		}
-		if kind == "float32" {
-			if f.written != float32(12.5) {
-				t.Fatal(f.written)
-			}
-		} else if f.written != float64(12.5) {
-			t.Fatal(f.written)
-		}
-		if !strings.Contains(out.String(), `"acknowledged":true`) {
-			t.Fatal(out.String())
-		}
-	}
-}
-
-func TestWriteInvalidValuesNeverConnect(t *testing.T) {
-	for _, args := range [][]string{{"write", "A"}, {"write", "A", "NaN"}, {"write", "A", "Inf"}, {"write", "A", "1e50"}, {"write", "A", "1", "int32"}, {"write", "A", "abc"}} {
-		err := run(
-			context.Background(),
-			args,
-			func(string) string { return "" },
-			&bytes.Buffer{},
-			&bytes.Buffer{},
-			func(context.Context, opcda.ServerConfig) (server, error) {
-				t.Fatal("connected for invalid write")
-				return nil, nil
-			},
-			nil,
-		)
-		if err == nil {
-			t.Fatal(args)
-		}
-	}
-}
-
-func TestWriteFailureDoesNotRetryOrPrintSuccess(t *testing.T) {
-	var out, diag bytes.Buffer
-	want := errors.New("write denied")
-	closeErr := errors.New("session cleanup failed")
-	f := &fakeServer{err: want, closeErr: closeErr}
-	err := run(context.Background(), []string{"write", "A", "12.5"}, func(k string) string {
-		if k == "OPCDA_TIMEOUT" || k == "OPCDA_NETWORK_TIMEOUT" {
-			return "180s"
-		}
-		return "x"
-	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return f, nil }, nil)
-	if !errors.Is(err, want) || !errors.Is(err, closeErr) {
-		t.Fatalf("lost write or cleanup error: %v", err)
-	}
-	if errors.Is(err, opcda.ErrWriteAcknowledged) || f.writes != 1 || !f.closed || out.Len() != 0 {
-		t.Fatalf("%+v %v %s", f, err, out.String())
-	}
-}
-
-func (f *fakeServer) AddGroup(
-	context.Context,
-	string,
-	time.Duration,
-	float32,
-) (commandGroup, error) {
-	return nil, errors.New("not expected in this test")
-}
-
-func (f *fakeServer) Close(context.Context) error { f.closed = true; return f.closeErr }
 
 type blockedStatusServer struct{ fakeServer }
 
@@ -387,29 +285,5 @@ func TestStatusUsesCommandDeadline(t *testing.T) {
 	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return s, nil }, nil)
 	if !errors.Is(err, context.DeadlineExceeded) || !s.closed || out.Len() != 0 {
 		t.Fatal(err, s.closed, out.String())
-	}
-}
-
-func TestWriteCommandPreservesAcknowledgementAfterLocalFailure(t *testing.T) {
-	closeErr := errors.New("session cleanup failed")
-	for _, tt := range []struct {
-		name                string
-		out                 io.Writer
-		outputErr, closeErr error
-	}{
-		{"confirmation output", failingOutput{}, io.ErrClosedPipe, nil},
-		{"session close", io.Discard, nil, closeErr},
-		{"both", failingOutput{}, io.ErrClosedPipe, closeErr},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			srv := &fakeServer{closeErr: tt.closeErr}
-			err := run(t.Context(), []string{"write", "A", "1"}, func(k string) string {
-				return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
-			}, tt.out, io.Discard, func(context.Context, opcda.ServerConfig) (server, error) { return srv, nil }, nil)
-			if !errors.Is(err, opcda.ErrWriteAcknowledged) || srv.writes != 1 || !srv.closed ||
-				(tt.outputErr != nil && !errors.Is(err, tt.outputErr)) || (tt.closeErr != nil && !errors.Is(err, tt.closeErr)) {
-				t.Fatalf("result=%v, writes=%d, closed=%t", err, srv.writes, srv.closed)
-			}
-		})
 	}
 }

@@ -1,24 +1,36 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 
 	opcda "github.com/dalugm/gopcda"
 )
 
-func qualityClass(q int16) string {
-	switch {
-	case opcda.QualityIsGood(q):
-		return "good"
-	case opcda.QualityIsUncertain(q):
-		return "uncertain"
-	case opcda.QualityIsBad(q):
-		return "bad"
-	default:
-		return "reserved"
+func runWrite(ctx context.Context, srv server, id string, value any, out io.Writer) error {
+	status, err := srv.WriteItemWithStatus(ctx, id, value)
+	if err != nil && !errors.Is(err, opcda.ErrWriteAcknowledged) {
+		return err
 	}
+	outputErr := json.NewEncoder(out).Encode(struct {
+		ItemID       string `json:"itemId"`
+		Value        any    `json:"value"`
+		Type         string `json:"type"`
+		Acknowledged bool   `json:"acknowledged"`
+		Clamped      bool   `json:"clamped,omitempty"`
+	}{id, value, fmt.Sprintf("%T", value), true, status == opcda.WriteClamped})
+	if outputErr != nil {
+		if err == nil {
+			err = opcda.ErrWriteAcknowledged
+		}
+		return errors.Join(err, fmt.Errorf("output write confirmation: %w", outputErr))
+	}
+	return err
 }
 
 func parseWriteValue(text, kind string) (any, error) {
