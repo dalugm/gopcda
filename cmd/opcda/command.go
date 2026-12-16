@@ -27,8 +27,10 @@ type server interface {
 }
 
 type commandGroup interface {
-	pollingGroup
+	AddItems(context.Context, []string) ([]*opcda.Item, error)
 	ReadItems(context.Context, []string, opcda.ReadSource) ([]opcda.ReadResult, error)
+	Remove(context.Context) error
+	RevisedUpdateRate() time.Duration
 }
 
 type connector func(context.Context, opcda.ServerConfig) (server, error)
@@ -41,10 +43,12 @@ func run(
 	dial connector,
 	resolve func(context.Context, opcda.ServerConfig, string) (string, error),
 ) (retErr error) {
+	if len(args) > 0 && (args[0] == "help" || isHelpFlag(args[0])) {
+		return printHelp(out, args[1:])
+	}
 	cmd, err := parseCommand(args)
 	if errors.Is(err, flag.ErrHelp) {
-		_, err = fmt.Fprintln(out, usage)
-		return err
+		return printHelp(out, args[:1])
 	}
 	if err != nil {
 		return err
@@ -105,12 +109,8 @@ func (cmd *command) execute(ctx context.Context, srv server, out, diagnostics io
 			return err
 		}
 		return errors.Join(err, printProperties(out, cmd.itemID, properties))
-	case "poll":
-		g, err := srv.AddGroup(ctx, "", cmd.poll.interval, 0)
-		if err != nil {
-			return err
-		}
-		return runPoll(ctx, cmd.poll, g, out, diagnostics)
+	case "watch":
+		return cmd.runWatch(ctx, srv, out, diagnostics)
 	case "capabilities":
 		caps, err := srv.Capabilities(ctx)
 		if err != nil {

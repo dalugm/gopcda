@@ -59,7 +59,7 @@ func loadConfig(
 	}
 	var err error
 	switch command {
-	case "read", "poll":
+	case "read", "watch":
 		cfg.BatchSize, err = loadSize(getenv, "OPCDA_BATCH_SIZE")
 	case "browse":
 		cfg.BrowsePageSize, err = loadSize(getenv, "OPCDA_BROWSE_PAGE_SIZE")

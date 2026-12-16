@@ -435,7 +435,16 @@ reference := opcda.Variant{Type: opcda.VTI4 | opcda.VTByRef, Value: int32(42)}
 
 ## Command-line tool
 
-From a checkout, configure the connection and run the optional manual tool:
+Use `help` to list commands and connection settings. Both forms of command
+help work without configuration or a server connection.
+
+```sh
+go run ./cmd/opcda help
+go run ./cmd/opcda help browse
+go run ./cmd/opcda browse --help
+```
+
+Configure the connection before running the following commands from a checkout.
 
 ```sh
 export OPCDA_HOST=192.0.2.10
@@ -455,6 +464,9 @@ go run ./cmd/opcda browse --branches 'Area1'
 go run ./cmd/opcda browse --leaves --filter 'Pump*' 'Area1'
 go run ./cmd/opcda read "Pump.Speed"
 go run ./cmd/opcda read --source cache "Pump.Speed" "Pump.Enabled"
+go run ./cmd/opcda watch "Pump.Speed"
+go run ./cmd/opcda watch --interval 500ms --cycles 10 "Pump.Speed" "Pump.Enabled"
+go run ./cmd/opcda watch --source device --cycles 5 "Pump.Speed"
 go run ./cmd/opcda properties "Pump.Speed"
 go run ./cmd/opcda write "Pump.Speed" 12.5 float32
 go run ./cmd/opcda write "Pump.Enabled" true bool
@@ -463,12 +475,7 @@ go run ./cmd/opcda write "Batch.Name" "Batch A" string
 go run ./cmd/opcda write "Batch.Timestamp" "2026-09-15T10:00:00Z" date
 go run ./cmd/opcda write "Batch.Amount" "123.4500" currency
 go run ./cmd/opcda write "Batch.PreciseAmount" "123.456789" decimal
-go run ./cmd/opcda poll items.txt 500ms 180 cache
 ```
-
-`poll` counts successful reads by quality in `goodSamples`, `badQualitySamples`,
-`uncertainQualitySamples`, and `reservedQualitySamples`. Item read errors count
-only toward `failedSamples`.
 
 `capabilities` prints a JSON object with the [four server interface names](#server-capabilities).
 It creates no group, enumerates no items and performs no item reads or writes.
@@ -506,6 +513,25 @@ to stdout and the failure count and any call-level error to stderr. If registrat
 fails mid-batch, the command reports available registration outcomes and skips
 the read. If a later read batch fails, it still prints the values it received.
 Place `--source` before the ItemIDs. Use `--` before an ItemID starting with a dash.
+
+`watch` registers the supplied ItemIDs once in a persistent group. It reads
+immediately, then on a timer. The defaults are `--interval 1s --cycles 20
+--source cache`. Specify a positive cycle count and an interval from 1ms to
+1h in whole milliseconds. Put options before the ItemIDs. The server can
+revise the group update rate independently of the client's timer, so repeated
+cache reads can return the same timestamp.
+
+Each cycle prints one compact JSON line with the same fields as `read`.
+One ItemID produces an object and multiple ItemIDs produce an array in
+argument order. All items must register successfully. Per-item read errors
+appear in the output and cause a nonzero exit after the remaining cycles.
+An RPC failure stops the command after printing any results already received.
+
+Use `watch --summary` to print only a final report with the requested and
+revised intervals, read latency, overruns and sample counts. The report
+counts successful reads by quality in `goodSamples`, `badQualitySamples`,
+`uncertainQualitySamples` and `reservedQualitySamples`. Per-item read failures
+count only toward `failedSamples` and the first is recorded in `firstError`.
 
 `OPCDA_*` variables belong to this optional tool and the opt-in live tests,
 not the library API. Set `OPCDA_PROGID` instead of `OPCDA_CLSID` to resolve a
@@ -601,13 +627,11 @@ value before retrying. Acknowledged writes with cleanup failures remain distinct
 The CLI never retries a write automatically. Library callers
 should continue using `errors.As` / `errors.Is`, not parsing the error text.
 
-`items.txt` contains one complete ItemID per line. Polling reports the requested
-and revised intervals, read latency, overruns, quality counts, and item failures.
-For `read` and `poll`, set `OPCDA_BATCH_SIZE` to a positive integer to override
+For `read` and `watch`, set `OPCDA_BATCH_SIZE` to a positive integer to override
 the default of 512 items per RPC. Smaller batches can require more round trips.
 
 ```sh
-OPCDA_BATCH_SIZE=256 go run ./cmd/opcda poll items.txt 1s 5 cache
+OPCDA_BATCH_SIZE=256 go run ./cmd/opcda watch --summary --cycles 5 Pump.Speed Pump.Enabled
 ```
 
 The default command timeout is 180 seconds for connection setup and the command

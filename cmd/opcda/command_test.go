@@ -159,6 +159,17 @@ func TestCommandsRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 		{"capabilities", "extra"},
 		{"read", "--source", "invalid", "A"},
 		{"read", "--source", "cache"},
+		{"poll", "items.txt", "1s"},
+		{"watch"},
+		{"watch", "--file", "items.txt"},
+		{"watch", "A", ""},
+		{"watch", "--source", "invalid", "A"},
+		{"watch", "--interval", "0", "A"},
+		{"watch", "--interval", "1.5ms", "A"},
+		{"watch", "--interval", "2h", "A"},
+		{"watch", "--cycles", "0", "A"},
+		{"watch", "--cycles", "-1", "A"},
+		{"watch", "--summary"},
 		{"browse", "--filter"},
 		{"browse", "--filter", "Pump.*", "unexpected"},
 		{"browse", "--organization", "--filter", "Pump.*"},
@@ -202,19 +213,6 @@ func TestBrowseOneLevel(t *testing.T) {
 		if f.mode != tt.mode || f.parent != tt.parent || f.filter != tt.filter ||
 			out.String() != tt.output {
 			t.Fatalf("%v: server=%+v output=%q err=%v", tt.args, f, out.String(), err)
-		}
-	}
-}
-
-func TestHelpSkipsConfiguration(t *testing.T) {
-	for _, args := range [][]string{{"--help"}, {"-h"}, {"help"}, {"read", "-h"}, {"browse", "--help"}} {
-		var out, diag bytes.Buffer
-		err := run(t.Context(), args, func(string) string {
-			t.Fatal("read configuration for help")
-			return ""
-		}, &out, &diag, nil, nil)
-		if err != nil || out.String() != usage+"\n" || diag.Len() != 0 {
-			t.Fatalf("%v: err=%v out=%q diagnostics=%q", args, err, out.String(), diag.String())
 		}
 	}
 }

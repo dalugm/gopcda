@@ -119,6 +119,13 @@ func printResult(out io.Writer, r *opcda.ReadResult) error {
 }
 
 func printReadBatch(out io.Writer, results []opcda.ReadResult) error {
+	rows, err := formatReadBatch(results)
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return errors.Join(encoder.Encode(rows), err)
+}
+
+func formatReadBatch(results []opcda.ReadResult) ([]any, error) {
 	rows := make([]any, 0, len(results))
 	var failures batchReadError
 	for i := range results {
@@ -139,10 +146,8 @@ func printReadBatch(out io.Writer, results []opcda.ReadResult) error {
 		}{r.ItemID, describeError(err)})
 		failures = append(failures, err)
 	}
-	encoder := json.NewEncoder(out)
-	encoder.SetIndent("", "  ")
 	if len(failures) != 0 {
-		return errors.Join(encoder.Encode(rows), failures)
+		return rows, failures
 	}
-	return encoder.Encode(rows)
+	return rows, nil
 }

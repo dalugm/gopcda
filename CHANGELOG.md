@@ -9,6 +9,10 @@
   become empty.
 - Added `Server.Capabilities` and `opcda capabilities` to check DA 2 and DA 3
   server interfaces on demand without creating groups or accessing items.
+- Replaced `opcda poll` with `opcda watch [OPTIONS] ITEM_ID...`. Pass ItemIDs
+  directly. File input and positional polling options have been removed.
+  The default output is one JSON line per cycle. Use `--summary` for the
+  previous timing and quality report.
 - Added `Server.BrowseBranches`, `Server.BrowseLeaves` and the corresponding
   `opcda browse --branches` and `--leaves` options for one-level browsing on
   hierarchical DA2 servers. Both accept a parent branch ID and a server-side
@@ -21,7 +25,7 @@
   with an error after three consecutive full pages yield no new IDs.
 - Added `ServerConfig.BatchSize` to limit items per group RPC, including
   registration during recovery. The default changed from 1,000 to 512.
-  Set `BatchSize: 1000` to retain the previous limit. CLI `read` and `poll`
+  Set `BatchSize: 1000` to retain the previous limit. CLI `read` and `watch`
   accept `OPCDA_BATCH_SIZE`.
 - Fixed automatic reconnection when an item property call reports a session
   failure or cleanup reports a disconnect after an item error or caller cancellation.

@@ -8,6 +8,9 @@ without a Windows COM runtime or a sidecar. Long-running clients can
 keep using their groups after a disconnect with
 [automatic reconnection](#automatic-reconnection).
 
+Run `go run ./cmd/opcda help` for a [command overview](docs/usage.md#command-line-tool)
+or `go run ./cmd/opcda help browse` for one command's options and examples.
+
 ## OPC DA support
 
 gopcda uses selected methods from the interfaces defined in OPC DA 2.05a.
@@ -187,7 +190,17 @@ handles.
 Set `ServerConfig.BatchSize` before connecting to limit how many items each
 group RPC sends. Zero uses `opcda.DefaultBatchSize` (512). A read of 1,000
 registered items then uses two requests of 512 and 488 within one group.
-The CLI accepts `OPCDA_BATCH_SIZE` for `read` and `poll`.
+The CLI accepts `OPCDA_BATCH_SIZE` for `read` and `watch`.
+
+Use `watch` to read one or more ItemIDs in a persistent group. By default
+it reads the server cache once per second for 20 cycles and prints one
+JSON line per cycle. Use `--summary` for a single report at the end.
+
+```sh
+go run ./cmd/opcda watch Pump.Speed
+go run ./cmd/opcda watch --interval 500ms --cycles 10 Pump.Speed Pump.Enabled
+go run ./cmd/opcda watch --summary Pump.Speed
+```
 
 - Independent groups can read concurrently. Status queries, group creation
   and group removal take turns on the shared server connection.

@@ -53,20 +53,24 @@ type batchReadServer struct {
 	fakeServer
 	group  *fakeReadGroup
 	groups int
+	rate   time.Duration
 }
 
 func (s *batchReadServer) AddGroup(
-	context.Context,
-	string,
-	time.Duration,
-	float32,
+	_ context.Context,
+	_ string,
+	rate time.Duration,
+	_ float32,
 ) (commandGroup, error) {
 	s.groups++
+	s.rate = rate
 	return s.group, nil
 }
 
 type fakeReadGroup struct {
-	fakePollingGroup
+	adds, reads      int
+	removed          bool
+	removeErr        error
 	added, requested []string
 	source           opcda.ReadSource
 	rejected         error
@@ -76,6 +80,7 @@ type fakeReadGroup struct {
 }
 
 func (g *fakeReadGroup) AddItems(_ context.Context, ids []string) ([]*opcda.Item, error) {
+	g.adds++
 	g.added = ids
 	items := make([]*opcda.Item, len(ids))
 	for i, id := range ids {
@@ -92,9 +97,17 @@ func (g *fakeReadGroup) ReadItems(
 	ids []string,
 	source opcda.ReadSource,
 ) ([]opcda.ReadResult, error) {
+	g.reads++
 	g.requested, g.source = ids, source
 	return g.results, g.readErr
 }
+
+func (g *fakeReadGroup) Remove(context.Context) error {
+	g.removed = true
+	return g.removeErr
+}
+
+func (g *fakeReadGroup) RevisedUpdateRate() time.Duration { return 600 * time.Millisecond }
 
 func TestReadCommandPreservesBatchOrderAndPartialResults(t *testing.T) {
 	rejected := &opcda.HRESULTError{Operation: "AddItems", ItemID: "invalid", Code: 0xc0040007}

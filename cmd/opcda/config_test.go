@@ -30,7 +30,7 @@ func TestRequestSizeConfiguration(t *testing.T) {
 		cmd, key string
 	}{
 		{"read", "OPCDA_BATCH_SIZE"},
-		{"poll", "OPCDA_BATCH_SIZE"},
+		{"watch", "OPCDA_BATCH_SIZE"},
 		{"browse", "OPCDA_BROWSE_PAGE_SIZE"},
 	} {
 		env := map[string]string{

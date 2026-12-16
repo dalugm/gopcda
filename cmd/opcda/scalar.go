@@ -70,7 +70,7 @@ func parseWriteValue(text, kind string) (any, error) {
 		bits = 64
 	default:
 		return nil, fmt.Errorf(
-			"unsupported write type %q; see the write types in --help",
+			"unsupported write type %q (see 'opcda help write')",
 			kind,
 		)
 	}
