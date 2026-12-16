@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -18,14 +19,26 @@ const DefaultBatchSize = 512
 // DefaultBrowsePageSize is the default number of names requested per IEnumString.Next call.
 const DefaultBrowsePageSize = 128
 
+// AuthMode selects how to authenticate DCOM calls, including OPCEnum calls.
+type AuthMode uint8
+
+const (
+	// AuthNTLM uses a Windows username and password with RPC packet privacy.
+	AuthNTLM AuthMode = iota
+	// AuthAnonymous explicitly requests unauthenticated RPC without packet
+	// signing or encryption. Only use it on a trusted, isolated network.
+	AuthAnonymous
+)
+
 // ServerConfig holds connection parameters for an OPC DA server.
 type ServerConfig struct {
-	Host     string // server hostname or IP
-	Domain   string // Windows domain. An explicit value takes precedence over the domain in Username.
-	Username string // Username, DOMAIN\user or user@domain.
-	Password string
-	CLSID    string // COM CLSID (e.g. "{F8582CF2-88FB-11D0-B850-00C0F0104305}")
-	ProgID   string // Resolved through remote OPCEnum when CLSID is empty.
+	Host     string   // Required server hostname or IP address.
+	AuthMode AuthMode // Defaults to AuthNTLM. Authentication never falls back to AuthAnonymous.
+	Domain   string   // Optional NTLM domain. Overrides the domain in Username.
+	Username string   // Required for AuthNTLM. Accepts username, DOMAIN\user or user@domain.
+	Password string   // Required for AuthNTLM. Omit all three credential fields for AuthAnonymous.
+	CLSID    string   // COM CLSID (e.g. "{F8582CF2-88FB-11D0-B850-00C0F0104305}")
+	ProgID   string   // Resolved through remote OPCEnum when CLSID is empty.
 	// NetworkTimeout limits TCP dialing and individual RPC network interactions,
 	// not the complete operation. Zero uses DefaultNetworkTimeout; negative values
 	// are invalid. Setup/call contexts and internal cleanup/keepalive deadlines
@@ -47,7 +60,31 @@ type ServerConfig struct {
 	BrowsePageSize int
 }
 
+func (c ServerConfig) validateTarget() error {
+	if strings.TrimSpace(c.Host) == "" {
+		return errors.New("opcda: host is required")
+	}
+	switch c.AuthMode {
+	case AuthNTLM:
+		if strings.TrimSpace(c.Username) == "" || c.Password == "" {
+			return errors.New("opcda: NTLM requires a username and password")
+		}
+	case AuthAnonymous:
+		if c.Username != "" || c.Password != "" || c.Domain != "" {
+			return errors.New(
+				"opcda: anonymous access cannot be combined with a username, password or domain",
+			)
+		}
+	default:
+		return fmt.Errorf("opcda: unknown authentication mode %d", c.AuthMode)
+	}
+	return nil
+}
+
 func (c ServerConfig) String() string {
+	if c.Username == "" {
+		return c.Host
+	}
 	return fmt.Sprintf("%s@%s", c.Username, c.Host)
 }
 

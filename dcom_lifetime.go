@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	rem "github.com/oiweiwei/go-msrpc/msrpc/dcom/iremunknown/v0"
 )
@@ -106,12 +105,9 @@ func (c *dcomConn) releaseServerReference(ctx context.Context) error {
 	if c.serverIPID.GUID().IsZero() || c.serverConn == nil {
 		return errors.New("activation omitted server interface for release")
 	}
-	auth := newNTLMContext(ctx, c.cfg)
 	// IRemUnknown needs its own presentation context. The caller closes the
 	// shared object transport after the release.
-	client, err := rem.NewRemoteUnknownClient(auth, c.serverConn,
-		dcerpc.WithSeal(), dcerpc.WithTargetName(c.cfg.Host),
-	)
+	client, err := rem.NewRemoteUnknownClient(ctx, c.serverConn, rpcBindOptions(c.cfg)...)
 	if err != nil {
 		return fmt.Errorf("bind IRemUnknown for server reference release: %w", err)
 	}

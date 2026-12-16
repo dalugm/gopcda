@@ -137,9 +137,11 @@ Commands
 	}
 	fmt.Fprintf(&b, `
 Connection
-  Host          OPCDA_HOST
+  Host          OPCDA_HOST (required)
   Server        OPCDA_CLSID or OPCDA_PROGID (except for resolve)
-  Credentials   OPCDA_DOMAIN, OPCDA_USERNAME, OPCDA_PASSWORD
+  Auth          OPCDA_AUTH=ntlm (default) or anonymous
+  NTLM          OPCDA_USERNAME, OPCDA_PASSWORD, optional OPCDA_DOMAIN
+  Anonymous     No credentials, RPC signing or encryption
 
 Environment defaults
   OPCDA_TIMEOUT           %-6s Connection and command

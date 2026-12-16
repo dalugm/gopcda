@@ -17,6 +17,7 @@ import (
 
 type serverReleaseConn struct {
 	dcerpc.Conn
+	anonymous  bool
 	events     []string
 	request    rem.RemoteReleaseRequest
 	callIPID   *dcom.IPID
@@ -36,8 +37,12 @@ func (c *serverReleaseConn) Bind(ctx context.Context, opts ...dcerpc.Option) (dc
 		!parsed.AbstractSyntaxes[0].IfUUID.Equals(rem.RemoteUnknownSyntaxV0_0.IfUUID) {
 		return nil, errors.New("release must bind the IRemUnknown presentation context")
 	}
-	if parsed.Security.Level != dcerpc.AuthLevelPktPrivacy {
-		return nil, errors.New("release must retain RPC packet privacy")
+	level := dcerpc.AuthLevelPktPrivacy
+	if c.anonymous {
+		level = dcerpc.AuthLevelNone
+	}
+	if parsed.Security.Level != level {
+		return nil, errors.New("release must retain the session authentication level")
 	}
 	if c.bindErr != nil {
 		return nil, c.bindErr
@@ -105,6 +110,18 @@ func testServerReleaseConn() (*dcomConn, *serverReleaseConn) {
 		serverRefs:    5,
 	}
 	return conn, wire
+}
+
+func TestAnonymousCloseUsesOriginalAuthenticationMode(t *testing.T) {
+	c, wire := testServerReleaseConn()
+	c.cfg = ServerConfig{Host: "opc.test", AuthMode: AuthAnonymous}
+	wire.anonymous = true
+	if err := c.closeContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(wire.events, []string{"bind", "release", "close"}) {
+		t.Fatalf("unexpected cleanup: %v", wire.events)
+	}
 }
 
 func TestServerCloseReleasesActivatedReference(t *testing.T) {

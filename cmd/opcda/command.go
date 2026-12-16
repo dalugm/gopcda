@@ -65,6 +65,12 @@ func run(
 
 	started := time.Now()
 	// Diagnostics are best effort; result output errors are returned to the caller.
+	if cfg.AuthMode == opcda.AuthAnonymous {
+		_, _ = fmt.Fprintln(
+			diagnostics,
+			"Anonymous RPC has no authentication, signing or encryption.",
+		)
+	}
 	_, _ = fmt.Fprintf(diagnostics, "Connecting to %s (%s)...\n", cfg.Host, cmd.name)
 	if cmd.name == "resolve" {
 		id, err := resolve(ctx, cfg, cmd.progID)

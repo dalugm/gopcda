@@ -96,7 +96,7 @@ go get github.com/dalugm/gopcda
 
 See the [changelog](CHANGELOG.md) for release notes.
 
-The server must permit authenticated DCOM activation and access. Allow
+The server must permit DCOM activation and access for the chosen identity. Allow
 TCP port 135 and the object endpoint returned by activation. Supply a
 CLSID, or a ProgID resolved through the server's OPCEnum service;
 CLSID takes precedence.
@@ -168,8 +168,12 @@ operation context to each call and always close the server with
 if the operation context has already expired.  The connection
 maintains DCOM keepalive even when no persistent group exists.
 
-Credentials can use separate `Domain` and `Username` fields or a qualified
-`Username` such as `DOMAIN\user` or `user@example.test`.
+`Host` is required. The default `AuthNTLM` mode uses `Username` and `Password`
+with RPC packet privacy. `Domain` is optional. A qualified `Username` such as
+`DOMAIN\user` or `user@example.test` also works. Credentials are required
+even on Windows. The library never falls back to anonymous access.
+Explicit [anonymous access](docs/usage.md#authentication) requires server
+support and provides no RPC authentication, integrity or encryption.
 
 `ServerConfig.NetworkTimeout` limits TCP dialing and individual RPC
 network interactions. Zero uses `DefaultNetworkTimeout` (10 seconds);
@@ -360,7 +364,7 @@ Source layout:
 | Area                                             | Files                                                                                     |
 |--------------------------------------------------|-------------------------------------------------------------------------------------------|
 | Package overview and shared ItemID validation    | `opcda.go` |
-| Connection options, validation and defaults     | `config.go` |
+| Connection options, authentication and defaults | `config.go` |
 | Session and group lifecycle                     | `server.go`, `group.go` |
 | Values, quality codes and types                 | `value.go`, `quality.go`, `vartype.go` |
 | Shared error types and error handling            | `errors.go`; operation-specific context stays at the call site                            |

@@ -16,6 +16,20 @@ import (
 
 var opcEnumCLSID = opcenumlib.OPCServerListClassID.String()
 
+func opcEnumConfig(ctx context.Context, cfg ServerConfig) (ServerConfig, error) {
+	if err := ctx.Err(); err != nil {
+		return cfg, err
+	}
+	if err := cfg.validateNetworkTimeout(); err != nil {
+		return cfg, err
+	}
+	if err := cfg.validateTarget(); err != nil {
+		return cfg, err
+	}
+	cfg.CLSID, cfg.ProgID = opcEnumCLSID, ""
+	return cfg, nil
+}
+
 // The generated ServerListIID identifies IOPCServerList. OPCEnum resolution uses IOPCServerList2.
 var opcServerList2IID = (*dcom.IID)(
 	dtyp.GUIDFromUUID(uuid.MustParse("9dd0b56c-ad9e-43ee-8305-487f3188bf7a")),
@@ -46,17 +60,14 @@ func resolveProgID(
 	progID string,
 	open func(context.Context, ServerConfig) (progIDConnection, error),
 ) (clsid string, retErr error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if err := cfg.validateNetworkTimeout(); err != nil {
+	cfg, err := opcEnumConfig(ctx, cfg)
+	if err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(progID) == "" || strings.ContainsRune(progID, 0) ||
 		!utf8.ValidString(progID) {
 		return "", errors.New("invalid ProgID")
 	}
-	cfg.CLSID, cfg.ProgID = opcEnumCLSID, ""
 	conn, err := open(ctx, cfg)
 	if err != nil {
 		return "", fmt.Errorf("activate OPCEnum to resolve ProgID %q: %w", progID, err)

@@ -129,7 +129,13 @@ func TestResolveProgIDLifecycle(t *testing.T) {
 		f := &fakeProgIDConnection{lookupErr: tc.lookupErr, closeErr: tc.closeErr, cancel: cancel}
 		id, err := resolveProgID(
 			ctx,
-			ServerConfig{Host: "target", CLSID: "ignored", ProgID: "ignored"},
+			ServerConfig{
+				Host:     "target",
+				Username: "user",
+				Password: "fixture",
+				CLSID:    "ignored",
+				ProgID:   "ignored",
+			},
 			"Vendor.Server.1",
 			func(_ context.Context, cfg ServerConfig) (progIDConnection, error) {
 				if cfg.Host != "target" || cfg.CLSID != opcEnumCLSID || cfg.ProgID != "" {
@@ -153,7 +159,7 @@ func TestResolveProgIDLifecycle(t *testing.T) {
 	for _, id := range []string{"", " ", "a\x00b", "\xff"} {
 		_, err := resolveProgID(
 			context.Background(),
-			ServerConfig{},
+			ServerConfig{Host: "target", Username: "user", Password: "fixture"},
 			id,
 			func(context.Context, ServerConfig) (progIDConnection, error) {
 				t.Fatal("invalid ProgID reached network")

@@ -13,18 +13,28 @@ import (
 	"github.com/oiweiwei/go-msrpc/ndr"
 	"github.com/oiweiwei/go-msrpc/ssp"
 	"github.com/oiweiwei/go-msrpc/ssp/credential"
-	"github.com/oiweiwei/go-msrpc/ssp/gssapi"
 )
 
-// Each transport negotiates NTLM with its own security context.
-func newNTLMContext(ctx context.Context, cfg ServerConfig) context.Context {
-	return gssapi.NewSecurityContext(
-		ctx,
-		gssapi.WithCredential(
-			credential.NewFromPassword(cfg.Username, cfg.Password, credential.Domain(cfg.Domain)),
-		),
-		gssapi.WithMechanismFactory(ssp.NTLM),
-	)
+type rpcDialer func(context.Context, string, ...dcerpc.Option) (dcerpc.Conn, error)
+
+func dialRPC(
+	ctx context.Context,
+	cfg ServerConfig,
+	endpoint string,
+	dial rpcDialer,
+) (dcerpc.Conn, error) {
+	return dial(ctx, cfg.Host, transportOptions(cfg, dcerpc.WithEndpoint(endpoint))...)
+}
+
+// Set the mechanism and credentials together at bind time. Each RPC binding
+// gets its own security context, including bindings opened during cleanup.
+func rpcBindOptions(cfg ServerConfig, opts ...dcerpc.Option) []dcerpc.Option {
+	if cfg.AuthMode == AuthAnonymous {
+		return append(opts, dcerpc.WithInsecure())
+	}
+	creds := credential.NewFromPassword(cfg.Username, cfg.Password, credential.Domain(cfg.Domain))
+	return append(opts, dcerpc.WithMechanism(ssp.NTLM), dcerpc.WithCredentials(creds),
+		dcerpc.WithSeal(), dcerpc.WithTargetName(cfg.Host))
 }
 
 // transportOptions applies the same network policy to activation, object and
@@ -181,25 +191,12 @@ type interfaceBinder func(context.Context, *uuid.UUID) (dcerpc.Conn, error)
 // Each object interface has its own presentation context and IPID. Separate
 // connections avoid changing the existing IOPCServer connection's context.
 func (c *dcomConn) bindObjectInterface(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
-	ctx = newNTLMContext(ctx, c.cfg)
-	raw, err := dcerpc.Dial(
-		ctx,
-		c.cfg.Host,
-		transportOptions(c.cfg,
-			dcerpc.WithEndpoint("ncacn_ip_tcp:["+c.objectPort+"]"),
-			dcerpc.WithTargetName(c.cfg.Host),
-			dcerpc.WithMechanism(ssp.NTLM),
-		)...,
-	)
+	raw, err := dialRPC(ctx, c.cfg, "ncacn_ip_tcp:["+c.objectPort+"]", dcerpc.Dial)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := raw.Bind(
-		ctx,
-		dcerpc.WithAbstractSyntax(&dcerpc.SyntaxID{IfUUID: iid}),
-		dcerpc.WithSeal(),
-		dcerpc.WithTargetName(c.cfg.Host),
-	)
+	syntax := dcerpc.WithAbstractSyntax(&dcerpc.SyntaxID{IfUUID: iid})
+	conn, err := raw.Bind(ctx, rpcBindOptions(c.cfg, syntax)...)
 	if err != nil {
 		return nil, errors.Join(err, closeRPC(raw))
 	}

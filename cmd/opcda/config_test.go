@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -9,6 +11,40 @@ import (
 
 	opcda "github.com/dalugm/gopcda"
 )
+
+func TestAuthenticationFailureDoesNotChangeMode(t *testing.T) {
+	denied := errors.New("access denied")
+	for _, tc := range []struct {
+		mode string
+		want opcda.AuthMode
+	}{
+		{"ntlm", opcda.AuthNTLM},
+		{"anonymous", opcda.AuthAnonymous},
+	} {
+		env := map[string]string{
+			"OPCDA_HOST":  "host",
+			"OPCDA_CLSID": "clsid",
+			"OPCDA_AUTH":  tc.mode,
+		}
+		if tc.want == opcda.AuthNTLM {
+			env["OPCDA_USERNAME"], env["OPCDA_PASSWORD"] = "operator", "fixture"
+		}
+		var attempts int
+		var diag bytes.Buffer
+		err := run(t.Context(), []string{"status"}, func(key string) string { return env[key] },
+			io.Discard, &diag, func(_ context.Context, cfg opcda.ServerConfig) (server, error) {
+				attempts++
+				if cfg.AuthMode != tc.want {
+					t.Fatalf("unexpected authentication mode %d", cfg.AuthMode)
+				}
+				return nil, denied
+			}, nil)
+		if !errors.Is(err, denied) || attempts != 1 || strings.Contains(diag.String(), "fixture") ||
+			strings.Contains(diag.String(), "Anonymous RPC") != (tc.want == opcda.AuthAnonymous) {
+			t.Fatalf("attempts=%d err=%v diagnostics=%q", attempts, err, diag.String())
+		}
+	}
+}
 
 func TestProgIDConnectionConfiguration(t *testing.T) {
 	err := run(context.Background(), []string{"status"}, func(k string) string {
@@ -22,6 +58,40 @@ func TestProgIDConnectionConfiguration(t *testing.T) {
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAuthenticationSelection(t *testing.T) {
+	env := map[string]string{"OPCDA_HOST": "server.test", "OPCDA_CLSID": "clsid"}
+	getenv := func(key string) string { return env[key] }
+	for _, cmd := range []string{"status", "resolve"} {
+		for mode, want := range map[string]opcda.AuthMode{
+			"": opcda.AuthNTLM, "ntlm": opcda.AuthNTLM, "anonymous": opcda.AuthAnonymous,
+		} {
+			env["OPCDA_AUTH"] = mode
+			cfg, _, err := loadConfig(cmd, getenv)
+			if err != nil || cfg.AuthMode != want {
+				t.Fatalf("%s mode %q: got %d, err=%v", cmd, mode, cfg.AuthMode, err)
+			}
+		}
+		env["OPCDA_AUTH"] = "anonymous"
+		for _, key := range []string{"OPCDA_USERNAME", "OPCDA_PASSWORD", "OPCDA_DOMAIN"} {
+			env[key] = "fixture"
+			_, _, err := loadConfig(cmd, getenv)
+			delete(env, key)
+			if err == nil || !strings.Contains(err.Error(), key) ||
+				strings.Contains(err.Error(), "fixture") {
+				t.Fatalf("%s accepted mixed anonymous credentials or disclosed them: %v", cmd, err)
+			}
+		}
+		env["OPCDA_AUTH"] = "invalid"
+		if _, _, err := loadConfig(
+			cmd,
+			getenv,
+		); err == nil ||
+			!strings.Contains(err.Error(), "OPCDA_AUTH") {
+			t.Fatal("invalid mode accepted")
+		}
 	}
 }
 

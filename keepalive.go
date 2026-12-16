@@ -9,7 +9,6 @@ import (
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	exporter "github.com/oiweiwei/go-msrpc/msrpc/dcom/iobjectexporter/v0"
-	"github.com/oiweiwei/go-msrpc/ssp"
 )
 
 // SORF_NOPING in a DCOM STDOBJREF exempts the object from pinging.
@@ -86,18 +85,11 @@ func (c *dcomConn) startKeepalive(
 }
 
 func (c *dcomConn) bindObjectExporter(ctx context.Context) (dcerpc.Conn, error) {
-	auth := newNTLMContext(ctx, c.cfg)
-	conn, err := dcerpc.Dial(auth, c.cfg.Host,
-		transportOptions(c.cfg,
-			dcerpc.WithEndpoint(dcomResolverEndpoint), dcerpc.WithMechanism(ssp.NTLM),
-		)...,
-	)
+	conn, err := dialRPC(ctx, c.cfg, dcomResolverEndpoint, dcerpc.Dial)
 	if err != nil {
 		return nil, err
 	}
-	client, err := exporter.NewObjectExporterClient(auth, conn,
-		dcerpc.WithSeal(), dcerpc.WithTargetName(c.cfg.Host),
-	)
+	client, err := exporter.NewObjectExporterClient(ctx, conn, rpcBindOptions(c.cfg)...)
 	if err != nil {
 		return nil, errors.Join(err, closeRPC(conn))
 	}

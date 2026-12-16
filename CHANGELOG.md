@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added explicit anonymous RPC via `ServerConfig.AuthMode` and
+  `OPCDA_AUTH=anonymous`. This mode has no RPC signing or encryption.
+  Password-based NTLM remains the default and never falls back to anonymous
+  access. Missing hosts and invalid credential combinations fail before dialing.
 - Fixed a panic when decoding NDR32 responses that reuse a pointer ID
   for incompatible types in VARIANTs or OPC item result arrays.
 - Reading a BSTR or VARIANT array now fails if the NDR decoder treats

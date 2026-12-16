@@ -337,6 +337,27 @@ and exits with a nonzero status.
 Browse results and value ItemIDs depend on the server. Some servers require a
 property suffix such as `.VALUE`; the library does not append or infer suffixes.
 
+## Authentication
+
+Set `ServerConfig.Host` to a hostname or IP address for all connections,
+including OPCEnum queries. Select one authentication mode for the entire
+session. Reconnection uses the same mode and credentials.
+
+| Go `AuthMode` | CLI `OPCDA_AUTH` | Credentials and RPC protection |
+| --- | --- | --- |
+| `opcda.AuthNTLM` (default) | `ntlm` (default) | Username and password required, optional domain. Uses packet privacy. |
+| `opcda.AuthAnonymous` | `anonymous` | Omit username, password and domain. No authentication, signing or encryption. |
+
+`AuthNTLM` accepts `Username` in the form `user`, `DOMAIN\user` or `user@example.test`.
+An explicit `Domain` overrides the domain in `Username`. The CLI reads these
+values from `OPCDA_USERNAME`, `OPCDA_PASSWORD` and `OPCDA_DOMAIN` on all
+platforms. Missing credentials and failed authentication never trigger a
+change of mode.
+
+Use anonymous RPC only on trusted, isolated networks where the administrator
+explicitly permits it. OPCEnum and the selected server may have different
+access policies. Supplying any credentials in anonymous mode is an error.
+
 ## Server identification
 
 Provide `CLSID` for direct activation, or leave it empty and set `ProgID`:
@@ -448,7 +469,8 @@ Configure the connection before running the following commands from a checkout.
 
 ```sh
 export OPCDA_HOST=192.0.2.10
-export OPCDA_DOMAIN=YOUR_DOMAIN
+export OPCDA_AUTH=ntlm
+export OPCDA_DOMAIN=YOUR_DOMAIN  # Optional
 export OPCDA_USERNAME=YOUR_USER
 export OPCDA_CLSID=YOUR_SERVER_CLSID
 # Set OPCDA_PASSWORD securely in your local environment.

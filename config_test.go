@@ -58,6 +58,33 @@ func TestInvalidRequestSizesBeforeDial(t *testing.T) {
 	}
 }
 
+func TestInvalidTargetRejectedBeforeDCOM(t *testing.T) {
+	for _, tc := range []struct {
+		cfg  ServerConfig
+		want string
+	}{
+		{ServerConfig{Username: "user", Password: "fixture"}, "host"},
+		{ServerConfig{Host: " ", AuthMode: AuthAnonymous}, "host"},
+		{ServerConfig{Host: "target"}, "NTLM"},
+		{ServerConfig{Host: "target", Username: "user"}, "NTLM"},
+		{ServerConfig{Host: "target", Password: "fixture"}, "NTLM"},
+		{ServerConfig{Host: "target", AuthMode: AuthAnonymous, Domain: "domain"}, "anonymous"},
+		{ServerConfig{Host: "target", AuthMode: AuthAnonymous, Username: "user"}, "anonymous"},
+		{ServerConfig{Host: "target", AuthMode: AuthAnonymous, Password: "fixture"}, "anonymous"},
+		{ServerConfig{Host: "target", AuthMode: 99}, "unknown authentication mode"},
+	} {
+		// No class identifier can reach the network through Connect.
+		_, connectErr := Connect(t.Context(), tc.cfg)
+		_, discoveryErr := opcEnumConfig(t.Context(), tc.cfg)
+		for _, err := range []error{connectErr, discoveryErr} {
+			if err == nil || !strings.Contains(err.Error(), tc.want) ||
+				strings.Contains(err.Error(), "fixture") {
+				t.Fatalf("expected %q without credentials, got %v", tc.want, err)
+			}
+		}
+	}
+}
+
 func TestServerIdentificationPrecedence(t *testing.T) {
 	calls := 0
 	resolve := func(_ context.Context, _ ServerConfig, name string) (string, error) {

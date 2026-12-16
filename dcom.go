@@ -16,7 +16,6 @@ import (
 	dcom "github.com/oiweiwei/go-msrpc/msrpc/dcom"
 	iact "github.com/oiweiwei/go-msrpc/msrpc/dcom/iactivation/v0"
 	dtyp "github.com/oiweiwei/go-msrpc/msrpc/dtyp"
-	"github.com/oiweiwei/go-msrpc/ssp"
 	"github.com/oiweiwei/go-opcda/opc/opcda/iopcgroupstatemgt/v0"
 	"github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 	"github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
@@ -55,6 +54,9 @@ type dcomConn struct {
 }
 
 func dialDCOM(ctx context.Context, cfg ServerConfig) (_ connection, retErr error) {
+	if err := cfg.validateTarget(); err != nil {
+		return nil, err
+	}
 	var err error
 	cfg, err = resolveServerConfig(ctx, cfg, ResolveProgID)
 	if err != nil {
@@ -84,7 +86,7 @@ func activateWithDial(
 	ctx context.Context,
 	cfg ServerConfig,
 	iid *dcom.IID,
-	dial func(context.Context, string, ...dcerpc.Option) (dcerpc.Conn, error),
+	dial rpcDialer,
 ) (_ *dcomConn, retErr error) {
 	clsID, err := parseGUID(cfg.CLSID)
 	if err != nil {
@@ -100,15 +102,9 @@ func activateWithDial(
 			rpcCancel()
 		}
 	}()
-	ctx = newNTLMContext(rpcCtx, cfg)
+	ctx = rpcCtx
 
-	epmConn, err := dial(ctx, cfg.Host,
-		transportOptions(cfg,
-			dcerpc.WithEndpoint(dcomResolverEndpoint),
-			dcerpc.WithSeal(),
-			dcerpc.WithTargetName(cfg.Host),
-		)...,
-	)
+	epmConn, err := dialRPC(ctx, cfg, dcomResolverEndpoint, dial)
 	if err != nil {
 		return nil, fmt.Errorf("dcom: dial epm %s: %w", cfg.Host, setupContextError(setupCtx, err))
 	}
@@ -120,10 +116,7 @@ func activateWithDial(
 		}
 	}()
 
-	actCli, err := iact.NewActivationClient(ctx, epmConn,
-		dcerpc.WithSeal(),
-		dcerpc.WithTargetName(cfg.Host),
-	)
+	actCli, err := iact.NewActivationClient(ctx, epmConn, rpcBindOptions(cfg)...)
 	if err != nil {
 		return nil, fmt.Errorf("dcom: bind activation: %w", setupContextError(setupCtx, err))
 	}
@@ -167,13 +160,7 @@ func activateWithDial(
 	if err != nil {
 		return nil, fmt.Errorf("dcom: activation endpoint: %w", err)
 	}
-	serverConn, err := dial(ctx, cfg.Host,
-		transportOptions(cfg,
-			dcerpc.WithEndpoint("ncacn_ip_tcp:["+dcomPort+"]"),
-			dcerpc.WithTargetName(cfg.Host),
-			dcerpc.WithMechanism(ssp.NTLM),
-		)...,
-	)
+	serverConn, err := dialRPC(ctx, cfg, "ncacn_ip_tcp:["+dcomPort+"]", dial)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"dcom: dial server conn %s port %s: %w",
@@ -201,11 +188,9 @@ func activateWithDial(
 		IfVersionMajor: 0,
 		IfVersionMinor: 0,
 	}
-	bound, err := serverConn.Bind(ctx,
-		dcerpc.WithAbstractSyntax(opcSrvUUID),
-		dcerpc.WithSeal(),
-		dcerpc.WithTargetName(cfg.Host),
-	)
+	bound, err := serverConn.Bind(
+		ctx,
+		rpcBindOptions(cfg, dcerpc.WithAbstractSyntax(opcSrvUUID))...)
 	stopInit()
 	if err != nil {
 		err = fmt.Errorf("dcom: bind activated interface: %w", setupContextError(setupCtx, err))

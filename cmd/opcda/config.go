@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	opcda "github.com/dalugm/gopcda"
@@ -28,17 +29,26 @@ func loadConfig(
 		ProgID:         getenv("OPCDA_PROGID"),
 		NetworkTimeout: opcda.DefaultNetworkTimeout,
 	}
+	if strings.TrimSpace(cfg.Host) == "" {
+		return cfg, 0, errors.New("set OPCDA_HOST to the server hostname or IP address")
+	}
 	if command == "resolve" {
 		cfg.CLSID, cfg.ProgID = "", ""
-		if cfg.Host == "" {
-			return cfg, 0, fmt.Errorf(
-				"set OPCDA_HOST; credentials use OPCDA_DOMAIN, OPCDA_USERNAME and OPCDA_PASSWORD",
+	} else if cfg.CLSID == "" && cfg.ProgID == "" {
+		return cfg, 0, errors.New("set OPCDA_CLSID or OPCDA_PROGID")
+	}
+	switch getenv("OPCDA_AUTH") {
+	case "", "ntlm":
+		cfg.AuthMode = opcda.AuthNTLM
+	case "anonymous":
+		if cfg.Username != "" || cfg.Password != "" || cfg.Domain != "" {
+			return cfg, 0, errors.New(
+				"unset OPCDA_USERNAME, OPCDA_PASSWORD and OPCDA_DOMAIN for anonymous access",
 			)
 		}
-	} else if cfg.Host == "" || (cfg.CLSID == "" && cfg.ProgID == "") {
-		return cfg, 0, fmt.Errorf(
-			"set OPCDA_HOST and either OPCDA_CLSID or OPCDA_PROGID; credentials use OPCDA_DOMAIN, OPCDA_USERNAME and OPCDA_PASSWORD",
-		)
+		cfg.AuthMode = opcda.AuthAnonymous
+	default:
+		return cfg, 0, errors.New("OPCDA_AUTH must be ntlm or anonymous")
 	}
 	timeout := defaultCommandTimeout
 	if value := getenv("OPCDA_TIMEOUT"); value != "" {
