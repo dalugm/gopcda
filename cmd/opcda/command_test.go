@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -147,35 +146,6 @@ func TestCommands(t *testing.T) {
 	}
 }
 
-func TestCapabilitiesCommand(t *testing.T) {
-	for _, probeErr := range []error{nil, errors.New("probe failed")} {
-		f := &fakeServer{err: probeErr}
-		var out bytes.Buffer
-		err := run(t.Context(), []string{"capabilities"}, func(k string) string {
-			return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid"}[k]
-		}, &out, io.Discard, func(context.Context, opcda.ServerConfig) (server, error) {
-			return f, nil
-		}, nil)
-		if !errors.Is(err, probeErr) || !f.closed {
-			t.Fatalf("err = %v, closed = %v", err, f.closed)
-		}
-		if probeErr != nil {
-			if out.Len() != 0 {
-				t.Fatalf("unexpected output on error: %s", out.String())
-			}
-			continue
-		}
-		var got map[string]bool
-		want := map[string]bool{
-			"IOPCBrowseServerAddressSpace": true, "IOPCItemProperties": false,
-			"IOPCBrowse": false, "IOPCItemIO": true,
-		}
-		if err := json.Unmarshal(out.Bytes(), &got); err != nil || !maps.Equal(got, want) {
-			t.Fatalf("capabilities = %s, err = %v", out.String(), err)
-		}
-	}
-}
-
 func TestCommandsRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 	for _, args := range [][]string{
 		nil,
@@ -265,25 +235,5 @@ func TestMissingHostBeforeConnecting(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "OPCDA_HOST") {
 			t.Fatalf("%v: expected missing host, got %v", args, err)
 		}
-	}
-}
-
-type blockedStatusServer struct{ fakeServer }
-
-func (s *blockedStatusServer) GetServerStatus(
-	ctx context.Context,
-) (*opcda.ServerStatus, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
-}
-
-func TestStatusUsesCommandDeadline(t *testing.T) {
-	s := &blockedStatusServer{}
-	var out, diag bytes.Buffer
-	err := run(context.Background(), []string{"status"}, func(k string) string {
-		return map[string]string{"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid", "OPCDA_TIMEOUT": "10ms"}[k]
-	}, &out, &diag, func(context.Context, opcda.ServerConfig) (server, error) { return s, nil }, nil)
-	if !errors.Is(err, context.DeadlineExceeded) || !s.closed || out.Len() != 0 {
-		t.Fatal(err, s.closed, out.String())
 	}
 }

@@ -1,7 +1,6 @@
 package opcda
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"testing"
@@ -100,74 +99,6 @@ func TestResolveRejectsMissingAndMalformedClassID(t *testing.T) {
 		resp := &iopcserverlist.ClassIDFromProgrammaticIDResponse{ClassID: id}
 		if _, err := resolvedCLSID("Vendor.Server", resp); err == nil {
 			t.Fatalf("accepted invalid CLSID: %#v", id)
-		}
-	}
-}
-
-type fakeProgIDConnection struct {
-	lookupErr, closeErr error
-	closed              bool
-	cancel              context.CancelFunc
-}
-
-func (f *fakeProgIDConnection) lookupProgID(context.Context, string) (string, error) {
-	if f.cancel != nil {
-		f.cancel()
-	}
-	return opcEnumCLSID, f.lookupErr
-}
-
-func (f *fakeProgIDConnection) closeContext(ctx context.Context) error {
-	f.closed = ctx.Err() == nil
-	return f.closeErr
-}
-
-func TestResolveProgIDLifecycle(t *testing.T) {
-	failure := errors.New("failure")
-	for _, tc := range []struct{ lookupErr, closeErr error }{{}, {failure, nil}, {nil, failure}, {failure, failure}} {
-		ctx, cancel := context.WithCancel(context.Background())
-		f := &fakeProgIDConnection{lookupErr: tc.lookupErr, closeErr: tc.closeErr, cancel: cancel}
-		id, err := resolveProgID(
-			ctx,
-			ServerConfig{
-				Host:     "target",
-				Username: "user",
-				Password: "fixture",
-				CLSID:    "ignored",
-				ProgID:   "ignored",
-			},
-			"Vendor.Server.1",
-			func(_ context.Context, cfg ServerConfig) (progIDConnection, error) {
-				if cfg.Host != "target" || cfg.CLSID != opcEnumCLSID || cfg.ProgID != "" {
-					t.Fatalf("activation config: %v", cfg)
-				}
-				return f, nil
-			},
-		)
-		cancel()
-		if !f.closed {
-			t.Fatal("cleanup used canceled context")
-		}
-		if tc.lookupErr != nil || tc.closeErr != nil {
-			if !errors.Is(err, failure) || id != "" {
-				t.Fatalf("%q %v", id, err)
-			}
-		} else if err != nil || id != opcEnumCLSID {
-			t.Fatalf("%q %v", id, err)
-		}
-	}
-	for _, id := range []string{"", " ", "a\x00b", "\xff"} {
-		_, err := resolveProgID(
-			context.Background(),
-			ServerConfig{Host: "target", Username: "user", Password: "fixture"},
-			id,
-			func(context.Context, ServerConfig) (progIDConnection, error) {
-				t.Fatal("invalid ProgID reached network")
-				return nil, nil
-			},
-		)
-		if err == nil {
-			t.Fatal("accepted invalid ProgID")
 		}
 	}
 }

@@ -6,6 +6,11 @@
   `OPCDA_AUTH=anonymous`. This mode has no RPC signing or encryption.
   Password-based NTLM remains the default and never falls back to anonymous
   access. Missing hosts and invalid credential combinations fail before dialing.
+- Replaced `opcda resolve PROGID` with `opcda servers`, which lists registered
+  OPC DA classes on the configured host without activating them. Each CLSID
+  includes its OPCEnum DA categories in `registeredVersions`. The Go API
+  adds `ListServers` and retains `ResolveProgID`. A known ProgID can still
+  be supplied directly in `OPCDA_PROGID` when `OPCDA_CLSID` is unset.
 - Fixed a panic when decoding NDR32 responses that reuse a pointer ID
   for incompatible types in VARIANTs or OPC item result arrays.
 - Reading a BSTR or VARIANT array now fails if the NDR decoder treats
@@ -13,6 +18,9 @@
   become empty.
 - Added `Server.Capabilities` and `opcda capabilities` to check DA 2 and DA 3
   server interfaces on demand without creating groups or accessing items.
+  The CLI keeps the four boolean fields and adds an
+  `availableInterfacesByVersion` object. Decoders that assume all top-level
+  values are booleans must handle this field separately.
 - Replaced `opcda poll` with `opcda watch [OPTIONS] ITEM_ID...`. Pass ItemIDs
   directly. File input and positional polling options have been removed.
   The default output is one JSON line per cycle. Use `--summary` for the

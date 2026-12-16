@@ -64,7 +64,7 @@ func TestProgIDConnectionConfiguration(t *testing.T) {
 func TestAuthenticationSelection(t *testing.T) {
 	env := map[string]string{"OPCDA_HOST": "server.test", "OPCDA_CLSID": "clsid"}
 	getenv := func(key string) string { return env[key] }
-	for _, cmd := range []string{"status", "resolve"} {
+	for _, cmd := range []string{"status", "servers"} {
 		for mode, want := range map[string]opcda.AuthMode{
 			"": opcda.AuthNTLM, "ntlm": opcda.AuthNTLM, "anonymous": opcda.AuthAnonymous,
 		} {
@@ -138,7 +138,7 @@ func TestNetworkTimeoutConfiguration(t *testing.T) {
 		{"", opcda.DefaultNetworkTimeout},
 		{"30s", 30 * time.Second},
 	} {
-		for _, command := range []string{"status", "resolve"} {
+		for _, command := range []string{"status", "servers"} {
 			cfg, timeout, err := loadConfig(command, func(k string) string {
 				return map[string]string{
 					"OPCDA_HOST": "host", "OPCDA_CLSID": "clsid", "OPCDA_NETWORK_TIMEOUT": tt.value,

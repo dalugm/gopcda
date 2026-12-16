@@ -43,7 +43,7 @@ func TestCommandTimeoutDiagnosticsPreservePhaseAndCause(t *testing.T) {
 	}{
 		{"RPC deadline", "status", "active", "30s"},
 		{"network error", "connect", "active", "30s"},
-		{"resolve deadline", "resolve", "active", "30s"},
+		{"servers deadline", "servers", "active", "30s"},
 		{"command deadline", "status", "deadline_exceeded", "3m0s"},
 		{"cleanup deadline", "close", "deadline_exceeded", "10s"},
 	} {
@@ -75,8 +75,8 @@ func TestCommandTimeoutDiagnosticsPreservePhaseAndCause(t *testing.T) {
 					srv.close = fail
 				}
 				args := []string{"status"}
-				if tt.phase == "resolve" {
-					args = []string{"resolve", "Example.Server"}
+				if tt.phase == "servers" {
+					args = []string{"servers"}
 				}
 				var out, diag bytes.Buffer
 				err := run(t.Context(), args, func(k string) string {
@@ -91,8 +91,8 @@ func TestCommandTimeoutDiagnosticsPreservePhaseAndCause(t *testing.T) {
 						return nil, fail(ctx)
 					}
 					return srv, nil
-				}, func(ctx context.Context, _ opcda.ServerConfig, _ string) (string, error) {
-					return "", fail(ctx)
+				}, func(ctx context.Context, _ opcda.ServerConfig) ([]opcda.ServerRegistration, error) {
+					return nil, fail(ctx)
 				})
 				if original == nil || !errors.Is(err, original) {
 					t.Fatalf("lost original error: %v", err)

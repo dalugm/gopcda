@@ -44,7 +44,7 @@ func TestCommandHelp(t *testing.T) {
 	for name, detail := range map[string]string{
 		"status":       "vendor",
 		"capabilities": "IOPCItemIO",
-		"resolve":      "PROGID",
+		"servers":      "OPCEnum",
 		"browse":       "--leaves",
 		"properties":   "ITEM_ID",
 		"read":         "--source",

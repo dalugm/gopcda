@@ -19,29 +19,36 @@ type helpTopic struct {
 
 var helpTopics = []helpTopic{
 	{
+		name:    "servers",
+		summary: "List OPC DA servers registered on the host",
+		details: `Uses OPCEnum on OPCDA_HOST. Ignores OPCDA_CLSID and OPCDA_PROGID.
+Prints progId, clsid, description and registeredVersions for each class.
+The versions are DA registration categories reported by OPCEnum.
+Listing does not start the registered servers or check their status.
+
+Example
+  opcda servers`,
+	},
+	{
 		name:    "status",
 		summary: "Show the server vendor, version and state",
+		details: `Connects to the server selected by OPCDA_CLSID or OPCDA_PROGID.
+OPCDA_CLSID takes precedence when both are set.
+Use "opcda servers" to find registered servers on the host.`,
 	},
 	{
 		name:    "capabilities",
 		summary: "Check support for four OPC DA server interfaces",
 		details: `JSON fields
-  IOPCBrowseServerAddressSpace  DA 1.x and 2.x browsing
-  IOPCItemProperties            DA 2.x item properties
+  IOPCBrowseServerAddressSpace  DA 1.0 and 2.0 browsing
+  IOPCItemProperties            DA 2.0 item properties
   IOPCBrowse                    DA 3.0 browsing
   IOPCItemIO                    DA 3.0 direct item access
 
+availableInterfacesByVersion groups the available interfaces by DA version.
+An empty list means none of the checked interfaces for that version exist.
 This check creates no groups and does not browse or read items.
 The results do not identify an exact OPC DA version.`,
-	},
-	{
-		name:    "resolve",
-		summary: "Look up a server CLSID from a ProgID",
-		args:    "PROGID",
-		details: `This command ignores OPCDA_CLSID and OPCDA_PROGID.
-
-Example
-  opcda resolve Example.Server.1`,
 	},
 	{
 		name:    "browse",
@@ -138,7 +145,7 @@ Commands
 	fmt.Fprintf(&b, `
 Connection
   Host          OPCDA_HOST (required)
-  Server        OPCDA_CLSID or OPCDA_PROGID (except for resolve)
+  Server        OPCDA_CLSID or OPCDA_PROGID (except for servers)
   Auth          OPCDA_AUTH=ntlm (default) or anonymous
   NTLM          OPCDA_USERNAME, OPCDA_PASSWORD, optional OPCDA_DOMAIN
   Anonymous     No credentials, RPC signing or encryption

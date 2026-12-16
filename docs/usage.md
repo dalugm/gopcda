@@ -292,8 +292,8 @@ session. After a reconnect, the next call queries the new server object.
 
 | `ServerCapabilities` field | CLI JSON key | Defined in |
 | --- | --- | --- |
-| `BrowseAddressSpace` | `IOPCBrowseServerAddressSpace` | DA 1.x and 2.x |
-| `ItemProperties` | `IOPCItemProperties` | DA 2.x |
+| `BrowseAddressSpace` | `IOPCBrowseServerAddressSpace` | DA 1.0 and 2.0 |
+| `ItemProperties` | `IOPCItemProperties` | DA 2.0 |
 | `Browse` | `IOPCBrowse` | DA 3.0 |
 | `ItemIO` | `IOPCItemIO` | DA 3.0 |
 
@@ -357,8 +357,36 @@ change of mode.
 Use anonymous RPC only on trusted, isolated networks where the administrator
 explicitly permits it. OPCEnum and the selected server may have different
 access policies. Supplying any credentials in anonymous mode is an error.
+For example, discovery without credentials in a fresh PowerShell session
+uses the following settings.
+
+```powershell
+$env:OPCDA_HOST = "192.0.2.10"
+$env:OPCDA_AUTH = "anonymous"
+.\opcda.exe servers
+```
+
+Set `$env:OPCDA_AUTH = "ntlm"` before supplying credentials for another
+connection. The Go equivalent for anonymous discovery is
+`opcda.ListServers(ctx, opcda.ServerConfig{Host: host, AuthMode: opcda.AuthAnonymous})`.
 
 ## Server identification
+
+With the host and authentication configured, call `opcda.ListServers(ctx, cfg)`
+to obtain a slice of `opcda.ServerRegistration` values. This operation
+ignores `cfg.CLSID` and `cfg.ProgID`. It asks OPCEnum for DA 1.0, 2.0 and
+3.0 registrations, deduplicates them by CLSID and sorts them by CLSID.
+`RegisteredVersions` contains every matching DA category in ascending order,
+for example `[]string{"2.0", "3.0"}`.
+Check each registration's `Error` before using its `ProgID` or `Description`.
+A failure to retrieve details for one class preserves its CLSID, registered
+versions and the other registrations. A cleanup error can accompany a
+completed list.
+
+Discovery requires OPCEnum's `IOPCServerList` and `IEnumGUID` interfaces.
+Registration alone does not confirm that a server is running, accessible
+or supports a particular interface. Discovery does not activate the DA
+servers or browse their address spaces.
 
 Provide `CLSID` for direct activation, or leave it empty and set `ProgID`:
 
@@ -374,6 +402,8 @@ server, err := opcda.Connect(ctx, cfg)
 ```
 
 When both are set, `CLSID` takes precedence and OPCEnum is not contacted.
+An invalid CLSID or a failed activation returns an error without trying
+the ProgID. Clear `OPCDA_CLSID` before switching the CLI to a ProgID.
 To resolve a name without connecting to the OPC DA server, use
 `opcda.ResolveProgID(ctx, cfg, "Vendor.Server.1")`. Resolution uses the target
 machine's OPCEnum service and returns a CLSID string. It does not consult the
@@ -472,10 +502,10 @@ export OPCDA_HOST=192.0.2.10
 export OPCDA_AUTH=ntlm
 export OPCDA_DOMAIN=YOUR_DOMAIN  # Optional
 export OPCDA_USERNAME=YOUR_USER
-export OPCDA_CLSID=YOUR_SERVER_CLSID
 # Set OPCDA_PASSWORD securely in your local environment.
 
-go run ./cmd/opcda resolve "Example.Server.1"
+go run ./cmd/opcda servers
+export OPCDA_CLSID=YOUR_SERVER_CLSID
 go run ./cmd/opcda status
 go run ./cmd/opcda capabilities
 go run ./cmd/opcda browse
@@ -499,7 +529,29 @@ go run ./cmd/opcda write "Batch.Amount" "123.4500" currency
 go run ./cmd/opcda write "Batch.PreciseAmount" "123.456789" decimal
 ```
 
-`capabilities` prints a JSON object with the [four server interface names](#server-capabilities).
+`capabilities` prints a boolean for each of the [four server interfaces](#server-capabilities).
+`availableInterfacesByVersion` groups the positive results using the
+[OPC DA interface table](https://www.advosol.com/OpcSpecs/OPCDA3.00.pdf#page=22).
+The shared browsing interface appears under both 1.0 and 2.0. An empty
+array means none of the interfaces checked for that version were available.
+The version groups use the same probe results and require no OPCEnum lookup
+when connecting by CLSID.
+
+```json
+{
+  "IOPCBrowseServerAddressSpace": true,
+  "IOPCItemProperties": true,
+  "IOPCBrowse": false,
+  "IOPCItemIO": false,
+  "availableInterfacesByVersion": {
+    "1.0": ["IOPCBrowseServerAddressSpace"],
+    "2.0": ["IOPCBrowseServerAddressSpace", "IOPCItemProperties"],
+    "3.0": []
+  }
+}
+```
+
+The command does not determine the exact DA revision of the server.
 It creates no group, enumerates no items and performs no item reads or writes.
 The result does not change which interfaces other commands use.
 
@@ -623,14 +675,22 @@ as `unknown(0x...)`. If the property is missing, failed or not a 32-bit integer,
 the names are omitted rather than interpreted as denied access. These are
 server-advertised capabilities, not a guarantee of the current account's permissions.
 
-`resolve PROGID` queries the remote OPCEnum service and prints only the CLSID
-followed by a newline to stdout. It requires `OPCDA_HOST`, uses the same credentials,
-`OPCDA_TIMEOUT` and `OPCDA_NETWORK_TIMEOUT`, and ignores `OPCDA_CLSID` and
-`OPCDA_PROGID`. The target OPC DA server is not activated. Diagnostics go to stderr.
-To reuse the result:
+`servers` requires `OPCDA_HOST` and uses the configured authentication and
+timeouts. It ignores both server identifiers. Its JSON output is an array
+of registrations with `progId`, `clsid`, `description` and `registeredVersions`,
+or `[]` when no DA classes are registered. If OPCEnum fails to retrieve
+details for one class, its row includes the error and the command exits
+unsuccessfully. A failure to enumerate classes is reported on stderr.
 
-```sh
-OPCDA_CLSID="$(go run ./cmd/opcda resolve 'Example.Server.1')" && export OPCDA_CLSID
+Use `status` to connect to one selected server and query its vendor,
+version and state. For example, in PowerShell with credentials already set,
+choose a CLSID from the output of the first command.
+
+```powershell
+$env:OPCDA_HOST = "192.0.2.10"
+.\opcda.exe servers
+$env:OPCDA_CLSID = "YOUR_SERVER_CLSID"
+.\opcda.exe status
 ```
 
 Known HRESULTs include their symbolic name and meaning in the error text.

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -41,7 +40,7 @@ func run(
 	getenv func(string) string,
 	out, diagnostics io.Writer,
 	dial connector,
-	resolve func(context.Context, opcda.ServerConfig, string) (string, error),
+	listServers func(context.Context, opcda.ServerConfig) ([]opcda.ServerRegistration, error),
 ) (retErr error) {
 	if len(args) > 0 && (args[0] == "help" || isHelpFlag(args[0])) {
 		return printHelp(out, args[1:])
@@ -72,14 +71,13 @@ func run(
 		)
 	}
 	_, _ = fmt.Fprintf(diagnostics, "Connecting to %s (%s)...\n", cfg.Host, cmd.name)
-	if cmd.name == "resolve" {
-		id, err := resolve(ctx, cfg, cmd.progID)
-		if err != nil {
-			report(ctx, "resolve", started, err)
+	if cmd.name == "servers" {
+		servers, err := listServers(ctx, cfg)
+		report(ctx, cmd.name, started, err)
+		if servers == nil && err != nil {
 			return err
 		}
-		_, err = fmt.Fprintln(out, id)
-		return err
+		return errors.Join(err, printServers(out, servers))
 	}
 	srv, err := dial(ctx, cfg)
 	if err != nil {
@@ -114,31 +112,9 @@ func (cmd *command) execute(ctx context.Context, srv server, out, diagnostics io
 	case "watch":
 		return cmd.runWatch(ctx, srv, out, diagnostics)
 	case "capabilities":
-		caps, err := srv.Capabilities(ctx)
-		if err != nil {
-			return err
-		}
-		encoder := json.NewEncoder(out)
-		encoder.SetIndent("", "  ")
-		return encoder.Encode(struct {
-			IOPCBrowseServerAddressSpace bool
-			IOPCItemProperties           bool
-			IOPCBrowse                   bool
-			IOPCItemIO                   bool
-		}{caps.BrowseAddressSpace, caps.ItemProperties, caps.Browse, caps.ItemIO})
+		return runCapabilities(ctx, srv, out)
 	case "status":
-		status, err := srv.GetServerStatus(ctx)
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(
-			out,
-			"Server status: vendor=%q version=%q state=%d\n",
-			status.VendorInfo,
-			status.ProductVersion,
-			status.State,
-		)
-		return err
+		return runStatus(ctx, srv, out)
 	case "browse":
 		return cmd.browse.run(ctx, srv, out, diagnostics)
 	case "write":

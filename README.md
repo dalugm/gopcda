@@ -11,6 +11,13 @@ keep using their groups after a disconnect with
 Run `go run ./cmd/opcda help` for a [command overview](docs/usage.md#command-line-tool)
 or `go run ./cmd/opcda help browse` for one command's options and examples.
 
+If you know the host but have no CLSID or ProgID, set `OPCDA_HOST` and
+[configure authentication](docs/usage.md#authentication), then run
+`go run ./cmd/opcda servers`. This asks
+OPCEnum for [registered DA servers](docs/usage.md#server-identification)
+and lists each class's DA categories in `registeredVersions`.
+Choose one CLSID or ProgID before running `go run ./cmd/opcda status`.
+
 ## OPC DA support
 
 gopcda uses selected methods from the interfaces defined in OPC DA 2.05a.
@@ -27,6 +34,8 @@ writes on servers that expose it.
 
 Run `go run ./cmd/opcda capabilities` or call `server.Capabilities(ctx)`
 to check [four server interfaces](docs/usage.md#server-capabilities).
+The CLI also groups available interfaces by DA version in
+`availableInterfacesByVersion`.
 This check creates no groups and accesses no items. It does not select a
 protocol version or test group interfaces. For [periodic acquisition](#periodic-acquisition),
 poll a persistent group. Data change subscriptions are not implemented.
@@ -371,7 +380,8 @@ Source layout:
 | DCOM activation, transport and interface binding | `dcom.go`, `dcom_interfaces.go`, `rpc.go`, `transport.go`, `group_dcom.go`                |
 | Session teardown and object keepalive            | `dcom_lifetime.go`, `keepalive.go`                                                        |
 | Automatic session and group recovery             | `reconnect.go`, `reconnect_group.go` |
-| OPC operations                                   | `read.go`, `write.go`, `batch.go`, `remove.go`, `browse.go`, `properties.go`, `capabilities.go`, `progid.go` |
+| OPCEnum server discovery and ProgID resolution   | `opcenum.go`, `opcenum_wire.go` |
+| OPC operations                                   | `read.go`, `write.go`, `batch.go`, `remove.go`, `browse.go`, `properties.go`, `capabilities.go` |
 | Value conversion                                 | `scalar.go`, `array.go`, `date.go`                                                        |
 | NDR encoding and decoding                        | `*_wire.go`, including DCOM object references in `dcom_reference_wire.go`                 |
 | Optional command-line tool                       | `cmd/opcda/`                                                                              |

@@ -32,10 +32,10 @@ func loadConfig(
 	if strings.TrimSpace(cfg.Host) == "" {
 		return cfg, 0, errors.New("set OPCDA_HOST to the server hostname or IP address")
 	}
-	if command == "resolve" {
+	if command == "servers" {
 		cfg.CLSID, cfg.ProgID = "", ""
 	} else if cfg.CLSID == "" && cfg.ProgID == "" {
-		return cfg, 0, errors.New("set OPCDA_CLSID or OPCDA_PROGID")
+		return cfg, 0, errors.New("set OPCDA_CLSID or OPCDA_PROGID (see opcda servers)")
 	}
 	switch getenv("OPCDA_AUTH") {
 	case "", "ntlm":

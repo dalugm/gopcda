@@ -11,7 +11,6 @@ import (
 
 type command struct {
 	name       string
-	progID     string
 	itemID     string
 	writeValue any
 	readIDs    []string
@@ -63,19 +62,15 @@ func parseCommand(args []string) (*command, error) {
 				return nil, err
 			}
 		}
-	case "status", "capabilities":
+	case "servers", "status", "capabilities":
 		if len(params) != 0 {
 			return nil, usageError(cmd.name)
 		}
-	case "resolve", "properties":
+	case "properties":
 		if len(params) != 1 || params[0] == "" {
 			return nil, usageError(cmd.name)
 		}
-		if cmd.name == "resolve" {
-			cmd.progID = params[0]
-		} else {
-			cmd.itemID = params[0]
-		}
+		cmd.itemID = params[0]
 	case "write":
 		if len(params) < 2 || len(params) > 3 || params[0] == "" {
 			return nil, usageError(cmd.name)

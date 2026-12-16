@@ -21,7 +21,7 @@ func main() {
 		os.Stdout,
 		os.Stderr,
 		connect,
-		opcda.ResolveProgID,
+		opcda.ListServers,
 	); err != nil {
 		command := ""
 		if len(os.Args) > 1 {
