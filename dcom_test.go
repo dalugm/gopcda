@@ -77,7 +77,7 @@ func TestStatusResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.VendorInfo != "\u03a9\u00e9" || s.ProductVersion != "3.2.7" || s.State != 1 ||
+	if s.VendorInfo != "\u03a9\u00e9" || s.ProductVersion != "3.2.7" || s.State != ServerRunning ||
 		s.StartTime.Unix() != 0 {
 		t.Fatalf("%+v", s)
 	}
@@ -123,7 +123,7 @@ func (c *statusConn) Invoke(
 func TestGetStatusUsesBoundInterfaceAndWireOpnum(t *testing.T) {
 	conn := &statusConn{}
 	c := &dcomConn{serverConn: conn, serverIPID: &dcom.IPID{}}
-	s, err := c.getServerStatus(context.Background())
+	s, err := c.status(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestStatusAndSampleFILETIME(t *testing.T) {
 			t.Fatal(err)
 		}
 		result, err := sample.singleResult("A")
-		if err != nil || result.SourceTimestampMs != tt.want.UnixMilli() {
+		if err != nil || result.SourceTimestamp != tt.want {
 			t.Fatalf("sample FILETIME %d: %+v, %v", tt.ticks, result, err)
 		}
 	}

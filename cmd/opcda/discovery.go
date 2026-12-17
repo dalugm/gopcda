@@ -39,7 +39,7 @@ func printServers(out io.Writer, servers []opcda.ServerRegistration) error {
 }
 
 func runStatus(ctx context.Context, srv server, out io.Writer) error {
-	status, err := srv.GetServerStatus(ctx)
+	status, err := srv.Status(ctx)
 	if err != nil {
 		return err
 	}

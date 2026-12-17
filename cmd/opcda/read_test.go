@@ -15,6 +15,23 @@ import (
 	opcda "github.com/dalugm/gopcda"
 )
 
+func TestReadTimestampPreservesFILETIMEPrecision(t *testing.T) {
+	for _, tt := range []struct {
+		instant time.Time
+		utc     string
+		millis  int64
+	}{
+		{time.Unix(0, -100), "1969-12-31T23:59:59.9999999Z", -1},
+		{time.Unix(0, 100), "1970-01-01T00:00:00.0000001Z", 0},
+		{time.Unix(-11644473600, 0), "1601-01-01T00:00:00Z", -11644473600000},
+	} {
+		row, err := formatReadResult(&opcda.ReadResult{SourceTimestamp: tt.instant})
+		if err != nil || row.Timestamp != tt.utc || row.TimestampMs != tt.millis {
+			t.Fatalf("timestamp for %v: %+v, %v", tt.instant, row, err)
+		}
+	}
+}
+
 func TestReadQualityOutput(t *testing.T) {
 	for _, tt := range []struct {
 		quality            uint16
@@ -27,7 +44,10 @@ func TestReadQualityOutput(t *testing.T) {
 		{0x0080, "reserved", "Reserved quality"},
 	} {
 		var out bytes.Buffer
-		if err := printResult(&out, &opcda.ReadResult{Quality: int16(tt.quality)}); err != nil {
+		if err := printResult(
+			&out,
+			&opcda.ReadResult{Quality: opcda.Quality(tt.quality)},
+		); err != nil {
 			t.Fatal(err)
 		}
 		var result map[string]any
@@ -79,12 +99,12 @@ type fakeReadGroup struct {
 	readErr          error
 }
 
-func (g *fakeReadGroup) AddItems(_ context.Context, ids []string) ([]*opcda.Item, error) {
+func (g *fakeReadGroup) AddItems(_ context.Context, ids []string) ([]opcda.Item, error) {
 	g.adds++
 	g.added = ids
-	items := make([]*opcda.Item, len(ids))
+	items := make([]opcda.Item, len(ids))
 	for i, id := range ids {
-		items[i] = &opcda.Item{ItemID: id}
+		items[i] = opcda.Item{ItemID: id}
 		if id == "invalid" {
 			items[i].Error = g.rejected
 		}
@@ -180,7 +200,10 @@ func TestReadCommandKeepsResultOnCleanupFailure(t *testing.T) {
 	f := &readResultServer{
 		fakeServer: fakeServer{err: cleanupErr},
 		result: &opcda.ReadResult{
-			ItemID: "Pump.Value", Value: float32(12.5), Quality: 0x18, SourceTimestampMs: 1000,
+			ItemID:          "Pump.Value",
+			Value:           float32(12.5),
+			Quality:         0x18,
+			SourceTimestamp: time.UnixMilli(1000).UTC(),
 		},
 	}
 	var out, diag bytes.Buffer

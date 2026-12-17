@@ -83,7 +83,7 @@ func (r *batchReadResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) erro
 	}
 	for _, state := range response.ItemValues {
 		if state == nil || state.Timestamp == nil {
-			return errors.New("Read: missing item state or timestamp")
+			return errors.New("read: missing item state or timestamp")
 		}
 	}
 	r.states, r.errors, r.hresult = response.ItemValues, response.Errors, response.Return
@@ -126,7 +126,7 @@ type batchWriteRequest struct {
 
 func (r *batchWriteRequest) MarshalNDR(ctx context.Context, w ndr.Writer) error {
 	if len(r.handles) != len(r.values) {
-		return errors.New("Write: mismatched handle and value counts")
+		return errors.New("write: mismatched handle and value counts")
 	}
 	return (&syncio.WriteRequest{This: orpcThis(), Server: r.handles, ItemValues: r.values}).MarshalNDR(
 		ctx,
@@ -148,6 +148,24 @@ func (r *batchWriteResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) err
 	}
 	r.errors, r.hresult = response.Errors, response.Return
 	return nil
+}
+
+func (r *batchWriteResponse) check(expected int) error {
+	if r.hresult < 0 {
+		return hresultError("Write", "", r.hresult)
+	}
+	if len(r.errors) != expected {
+		return unknownWrite(errors.New("write: missing item results"))
+	}
+	return nil
+}
+
+func (r *batchWriteResponse) result(i int, id string) WriteResult {
+	code := r.errors[i]
+	if code < 0 {
+		return WriteResult{Error: hresultError("Write", id, code)}
+	}
+	return WriteResult{Status: WriteStatus(code)}
 }
 
 // SetActive changes only the active flag. Explicit false must have a non-null pointer.

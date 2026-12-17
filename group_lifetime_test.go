@@ -37,7 +37,7 @@ func TestServerCloseCancelsPublicGroupRemoval(t *testing.T) {
 		removed := make(chan error, 1)
 		go func() { removed <- g.Remove(ctx) }()
 		<-conn.entered
-		if err := s.Close(context.Background()); err != nil {
+		if err := s.Close(); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -74,11 +74,12 @@ func TestGroupWritePreflightReturnsPerItemNotAttempted(t *testing.T) {
 				persistent.closed = true
 				want = ErrGroupClosed
 			}
-			out, err := g.Write(ctx, map[string]any{"A": float32(1), "B": true})
+			out, err := g.WriteItems(ctx, map[string]any{"A": float32(1), "B": true})
 			if !errors.Is(err, want) || len(out) != 2 || wire.calls.Load() != 0 {
-				t.Fatalf("Write = %v, %v; RPCs = %d", out, err, wire.calls.Load())
+				t.Fatalf("WriteItems = %v, %v; RPCs = %d", out, err, wire.calls.Load())
 			}
-			for id, itemErr := range out {
+			for id, result := range out {
+				itemErr := result.Error
 				if !errors.Is(itemErr, ErrWriteNotAttempted) || !errors.Is(itemErr, want) {
 					t.Fatalf("%s: lost not-attempted marker or cause: %v", id, itemErr)
 				}

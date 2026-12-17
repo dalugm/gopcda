@@ -101,7 +101,7 @@ func TestPersistentReadBatches(t *testing.T) {
 		c.cfg = ServerConfig{BatchSize: tt.size, BrowsePageSize: 1}
 		for range 5 {
 			before := wire.calls.Load()
-			values, err := c.read(t.Context(), 1, ids, true)
+			values, err := c.readItems(t.Context(), 1, ids, true)
 			if err != nil || len(values) != len(ids) ||
 				values[len(ids)-1].Value != float32(len(ids)) {
 				t.Fatalf("values=%d err=%v", len(values), err)
@@ -120,11 +120,11 @@ func TestGroupReadWriteSerialization(t *testing.T) {
 	for i := range 40 {
 		wg.Go(func() {
 			if i%2 == 0 {
-				if _, err := c.read(context.Background(), 1, []string{"A"}, true); err != nil {
+				if _, err := c.readItems(context.Background(), 1, []string{"A"}, true); err != nil {
 					t.Error(err)
 				}
 			} else {
-				if _, err := c.write(
+				if _, err := c.writeItems(
 					context.Background(),
 					1,
 					map[string]any{"A": float32(1)},
@@ -153,7 +153,7 @@ func TestBatchAddPartialAndDuplicate(t *testing.T) {
 	}
 	out[0].ServerHandle = 999 // exported metadata must not mutate transport handles.
 	again, err := c.addItems(context.Background(), 1, []string{"A"})
-	if err != nil || again[0].ServerHandle != int(g.items["A"].handle) || wire.calls.Load() != 1 {
+	if err != nil || again[0].ServerHandle != g.items["A"].handle || wire.calls.Load() != 1 {
 		t.Fatal("duplicate re-added or internal handle changed")
 	}
 }
@@ -178,13 +178,36 @@ func TestBatchAddRejectsInvalidUTF8WithoutChangingItemIdentity(t *testing.T) {
 			t.Fatal("ItemID was rewritten")
 		}
 	}
-	outcomes, err := g.Write(t.Context(), map[string]any{ids[0]: float32(1)})
-	if err != nil || !errors.Is(outcomes[ids[0]], ErrWriteNotAttempted) || wire.calls.Load() != 1 {
+	outcomes, err := g.WriteItems(t.Context(), map[string]any{ids[0]: float32(1)})
+	if err != nil || !errors.Is(outcomes[ids[0]].Error, ErrWriteNotAttempted) ||
+		wire.calls.Load() != 1 {
 		t.Fatalf(
 			"write to invalid ItemID reached a different registered point: %v %v",
 			outcomes,
 			err,
 		)
+	}
+}
+
+func TestWriteItemsTargetsOnlySuppliedIDs(t *testing.T) {
+	c, g, wire := testPersistent()
+	group := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
+	g.items["A"] = registeredItem{handle: 1}
+	g.items["B"] = registeredItem{handle: 2}
+	for _, values := range []map[string]any{nil, {}} {
+		results, err := group.WriteItems(t.Context(), values)
+		if err != nil || len(results) != 0 || wire.calls.Load() != 0 {
+			t.Fatalf("empty write returned %v, %v with %d calls", results, err, wire.calls.Load())
+		}
+	}
+
+	results, err := group.WriteItems(t.Context(), map[string]any{"B": float32(1)})
+	result, ok := results["B"]
+	if err != nil || len(results) != 1 || !ok || result.Error != nil || result.Status != WriteOK {
+		t.Fatalf("unexpected results: %v, %v", results, err)
+	}
+	if wire.calls.Load() != 1 || len(wire.lastWrite) != 1 || wire.lastWrite[0] != 2 {
+		t.Fatalf("write calls=%d handles=%v", wire.calls.Load(), wire.lastWrite)
 	}
 }
 
@@ -201,13 +224,20 @@ func TestBatchWritePartialAndNoRetry(t *testing.T) {
 	g.items["A"] = registeredItem{handle: 1, rights: 3}
 	g.items["B"] = registeredItem{handle: 2, rights: 3}
 	g.items["C"] = registeredItem{handle: 3, rights: 1}
-	result, err := group.Write(
+	result, err := group.WriteItems(
 		context.Background(),
 		map[string]any{"B": float64(2), "A": float32(1), "C": float32(1), "missing": float32(1)},
 	)
-	if err != nil || result["A"] != nil || result["B"] == nil || result["C"] != nil ||
-		result["missing"] == nil {
-		t.Fatalf("%v %v", result, err)
+	if err != nil || len(result) != 4 {
+		t.Fatalf("unexpected group write: %v, %v", result, err)
+	}
+	if result["A"].Error != nil || result["A"].Status != WriteClamped ||
+		result["C"].Error != nil || result["C"].Status != WriteOK {
+		t.Fatalf("lost acknowledgements: %v", result)
+	}
+	if result["B"].Error == nil ||
+		!errors.Is(result["missing"].Error, ErrItemNotRegistered) {
+		t.Fatalf("lost item errors: %v", result)
 	}
 	if len(wire.lastWrite) != 3 || wire.lastWrite[0] != 1 || wire.lastWrite[1] != 2 ||
 		wire.lastWrite[2] != 3 {
@@ -215,8 +245,9 @@ func TestBatchWritePartialAndNoRetry(t *testing.T) {
 	}
 	wire.fail = errors.New("transport timeout")
 	before := wire.calls.Load()
-	result, err = group.Write(context.Background(), map[string]any{"A": float32(1)})
-	if !errors.Is(err, wire.fail) || result["A"] == nil || wire.calls.Load() != before+1 {
+	result, err = group.WriteItems(context.Background(), map[string]any{"A": float32(1)})
+	if !errors.Is(err, wire.fail) || !errors.Is(result["A"].Error, ErrWriteOutcomeUnknown) ||
+		wire.calls.Load() != before+1 {
 		t.Fatal("lost failure or retried write")
 	}
 }
@@ -224,13 +255,13 @@ func TestBatchWritePartialAndNoRetry(t *testing.T) {
 func TestRemovedGroupAndCancelledRead(t *testing.T) {
 	c, g, wire := testPersistent()
 	g.closed = true
-	if _, err := c.read(context.Background(), 1, []string{"A"}, true); err == nil {
+	if _, err := c.readItems(context.Background(), 1, []string{"A"}, true); err == nil {
 		t.Fatal("read closed group")
 	}
 	g.closed = false
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.read(ctx, 1, []string{"A"}, true); !errors.Is(err, context.Canceled) {
+	if _, err := c.readItems(ctx, 1, []string{"A"}, true); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if wire.calls.Load() != 0 {
@@ -262,7 +293,7 @@ func TestCloseCancelsGroupCreation(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := s.AddGroup(context.Background(), "test", 500*time.Millisecond, 0); done <- err }()
 	<-c.started
-	if err := s.Close(context.Background()); err != nil {
+	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; !errors.Is(err, context.Canceled) {

@@ -72,8 +72,9 @@ func printProperties(out io.Writer, id string, properties []opcda.ItemProperty) 
 				}
 			case propertyQuality:
 				if code, ok := propertyWord(p.Value); ok {
-					row.QualityClass = qualityClass(int16(code))
-					row.QualityDescription = opcda.QualityDescription(int16(code))
+					quality := opcda.Quality(code)
+					row.QualityClass = qualityClass(quality)
+					row.QualityDescription = quality.Description()
 				}
 			case propertyAccessRights:
 				row.AccessRights = accessRightsNames(p.Value)

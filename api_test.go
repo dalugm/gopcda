@@ -21,13 +21,18 @@ func (c *apiConn) addGroup(_ context.Context, _ string, rate int64, _ float32) (
 	return &Group{updateRateMs: uint32(rate)}, nil
 }
 
-func (c *apiConn) readGroup(_ context.Context, _ int, cache bool) ([]ReadResult, error) {
+func (c *apiConn) readAll(_ context.Context, _ int, cache bool) ([]ReadResult, error) {
 	c.calls++
 	c.cache = cache
 	return nil, nil
 }
 
-func (c *apiConn) read(_ context.Context, _ int, _ []string, cache bool) ([]ReadResult, error) {
+func (c *apiConn) readItems(
+	_ context.Context,
+	_ int,
+	_ []string,
+	cache bool,
+) ([]ReadResult, error) {
 	c.calls++
 	c.cache = cache
 	return nil, nil
@@ -80,7 +85,7 @@ func TestGroupReadSource(t *testing.T) {
 			if subset {
 				_, err = g.ReadItems(t.Context(), nil, source)
 			} else {
-				_, err = g.Read(t.Context(), source)
+				_, err = g.ReadAll(t.Context(), source)
 			}
 			if source != SourceCache && source != SourceDevice {
 				if err == nil || c.calls != 0 {

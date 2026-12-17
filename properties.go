@@ -32,19 +32,19 @@ type ItemProperty struct {
 // If the query succeeds but cleanup fails, the results are returned with the error.
 // A non-nil slice, even if empty, means the query completed; inspect each Error
 // before using that property's Value.
-func (s *Server) ItemProperties(ctx context.Context, id string) ([]ItemProperty, error) {
-	if err := validateItemID(id); err != nil {
+func (s *Server) ItemProperties(ctx context.Context, itemID string) ([]ItemProperty, error) {
+	if err := validateItemID(itemID); err != nil {
 		return nil, err
 	}
 	result, err := serverCall(
 		ctx,
 		s,
 		func(ctx context.Context, c connection) ([]ItemProperty, error) {
-			return c.itemProperties(ctx, id)
+			return c.itemProperties(ctx, itemID)
 		},
 	)
 	if err != nil {
-		return result, fmt.Errorf("opcda: properties %q: %w", id, err)
+		return result, fmt.Errorf("opcda: properties %q: %w", itemID, err)
 	}
 	return result, nil
 }

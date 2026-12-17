@@ -91,13 +91,13 @@ type readOutput struct {
 	TimestampMs        int64           `json:"timestampMs"`
 }
 
-func qualityClass(q int16) string {
+func qualityClass(q opcda.Quality) string {
 	switch {
-	case opcda.QualityIsGood(q):
+	case q.IsGood():
 		return "good"
-	case opcda.QualityIsUncertain(q):
+	case q.IsUncertain():
 		return "uncertain"
-	case opcda.QualityIsBad(q):
+	case q.IsBad():
 		return "bad"
 	default:
 		return "reserved"
@@ -113,11 +113,11 @@ func formatReadResult(r *opcda.ReadResult) (readOutput, error) {
 		ItemID:             r.ItemID,
 		Value:              value,
 		Type:               fmt.Sprintf("%T", r.Value),
-		Quality:            fmt.Sprintf("0x%04X", uint16(r.Quality)),
+		Quality:            fmt.Sprintf("0x%04X", r.Quality),
 		QualityClass:       qualityClass(r.Quality),
-		QualityDescription: opcda.QualityDescription(r.Quality),
-		Timestamp:          time.UnixMilli(r.SourceTimestampMs).UTC().Format(time.RFC3339Nano),
-		TimestampMs:        r.SourceTimestampMs,
+		QualityDescription: r.Quality.Description(),
+		Timestamp:          r.SourceTimestamp.UTC().Format(time.RFC3339Nano),
+		TimestampMs:        r.SourceTimestamp.UnixMilli(),
 	}, nil
 }
 

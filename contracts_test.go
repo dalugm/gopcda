@@ -24,7 +24,7 @@ func TestWriteUnknownPreservesTransportCause(t *testing.T) {
 	c, g, wire := testPersistent()
 	g.items["A"] = registeredItem{handle: 1, rights: 3}
 	wire.fail = io.EOF
-	result, err := c.write(context.Background(), 1, map[string]any{"A": float32(1)})
+	result, err := c.writeItems(context.Background(), 1, map[string]any{"A": float32(1)})
 	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(err, io.EOF) ||
 		!errors.Is(result["A"].Error, ErrWriteOutcomeUnknown) {
 		t.Fatalf("%v %v", err, result)
@@ -36,12 +36,12 @@ func TestWriteUnknownPreservesTransportCause(t *testing.T) {
 
 type contractConn struct {
 	connection
-	status func(context.Context) (*ServerStatus, error)
-	close  func(context.Context) error
+	statusFunc func(context.Context) (*ServerStatus, error)
+	close      func(context.Context) error
 }
 
-func (c *contractConn) getServerStatus(ctx context.Context) (*ServerStatus, error) {
-	return c.status(ctx)
+func (c *contractConn) status(ctx context.Context) (*ServerStatus, error) {
+	return c.statusFunc(ctx)
 }
 
 func (c *contractConn) closeContext(ctx context.Context) error {
@@ -59,29 +59,54 @@ func testConnect(ctx context.Context, c *contractConn) (*Server, error) {
 	)
 }
 
+func TestServerCloseImplementsCloserAndSharesCleanup(t *testing.T) {
+	closed := 0
+	c := &contractConn{close: func(ctx context.Context) error {
+		closed++
+		deadline, ok := ctx.Deadline()
+		if !ok || ctx.Err() != nil || time.Until(deadline) > defaultCleanupTimeout {
+			t.Errorf("unexpected cleanup deadline %v, err=%v", deadline, ctx.Err())
+		}
+		return io.ErrClosedPipe
+	}}
+	s, err := testConnect(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closer io.Closer = s
+	if err := closer.Close(); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("lost cleanup failure: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.CloseContext(ctx); !errors.Is(err, io.ErrClosedPipe) || closed != 1 {
+		t.Fatalf("CloseContext returned %v after %d cleanup attempts", err, closed)
+	}
+}
+
 func TestSetupCancellationDoesNotCancelEstablishedSession(t *testing.T) {
 	for range 100 {
 		setup, cancel := context.WithCancel(context.Background())
 		closed := 0
 		c := &contractConn{
-			status: func(ctx context.Context) (*ServerStatus, error) { return &ServerStatus{}, ctx.Err() },
-			close:  func(context.Context) error { closed++; return nil },
+			statusFunc: func(ctx context.Context) (*ServerStatus, error) { return &ServerStatus{}, ctx.Err() },
+			close:      func(context.Context) error { closed++; return nil },
 		}
 		s, err := testConnect(setup, c)
 		if err != nil {
 			t.Fatal(err)
 		}
 		cancel()
-		if _, err = s.GetServerStatus(context.Background()); err != nil {
+		if _, err = s.Status(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if err = s.Close(context.Background()); err != nil {
+		if err = s.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = s.GetServerStatus(context.Background()); !errors.Is(err, ErrClosed) {
+		if _, err = s.Status(context.Background()); !errors.Is(err, ErrClosed) {
 			t.Fatal(err)
 		}
-		if err = s.Close(context.Background()); err != nil || closed != 1 {
+		if err = s.Close(); err != nil || closed != 1 {
 			t.Fatal("duplicate cleanup", err, closed)
 		}
 	}
@@ -114,7 +139,7 @@ func TestCancellationAtDialCompletionCleansConnection(t *testing.T) {
 
 func TestStatusDeadlineAndCloseCancellation(t *testing.T) {
 	started := make(chan struct{}, 2)
-	c := &contractConn{status: func(ctx context.Context) (*ServerStatus, error) {
+	c := &contractConn{statusFunc: func(ctx context.Context) (*ServerStatus, error) {
 		started <- struct{}{}
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -125,14 +150,14 @@ func TestStatusDeadlineAndCloseCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, err = s.GetServerStatus(ctx); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err = s.Status(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
 	<-started
 	done := make(chan error, 1)
-	go func() { _, err := s.GetServerStatus(context.Background()); done <- err }()
+	go func() { _, err := s.Status(context.Background()); done <- err }()
 	<-started
-	if err = s.Close(context.Background()); err != nil {
+	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if err = <-done; !errors.Is(err, context.Canceled) {
@@ -150,18 +175,18 @@ func TestConcurrentCloseHonorsWaiterDeadlineAndRetainsFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- s.Close(context.Background()) }()
+	go func() { done <- s.Close() }()
 	<-entered
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err = s.Close(ctx); !errors.Is(err, context.Canceled) {
+	if err = s.CloseContext(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	close(resume)
 	if err = <-done; !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal(err)
 	}
-	if err = s.Close(context.Background()); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if err = s.Close(); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal("cleanup failure hidden", err)
 	}
 }
@@ -189,13 +214,21 @@ func TestReadTransportFailureReleasesGroupGate(t *testing.T) {
 	c, g, wire := testPersistent()
 	g.items["A"] = registeredItem{handle: 1, rights: 3}
 	wire.fail = io.EOF
-	if _, err := c.read(context.Background(), 1, []string{"A"}, true); !errors.Is(err, io.EOF) {
+	if _, err := c.readItems(
+		context.Background(),
+		1,
+		[]string{"A"},
+		true,
+	); !errors.Is(
+		err,
+		io.EOF,
+	) {
 		t.Fatal(err)
 	}
 	wire.fail = nil
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if _, err := c.read(ctx, 1, []string{"A"}, true); err != nil {
+	if _, err := c.readItems(ctx, 1, []string{"A"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if wire.calls.Load() != 2 {
@@ -233,7 +266,7 @@ func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
 				g.items[id] = registeredItem{handle: uint32(i + 1), rights: 3}
 				values[id] = float32(i)
 			}
-			result, err := c.write(t.Context(), 1, values)
+			result, err := c.writeItems(t.Context(), 1, values)
 			if len(result) != count || wire.calls.Load() != 2 {
 				t.Fatalf("got %d results and %d write calls", len(result), wire.calls.Load())
 			}
@@ -298,7 +331,7 @@ func TestSingleWriteResultClassification(t *testing.T) {
 func TestClosedAndRemovedGroupClassification(t *testing.T) {
 	c, g, _ := testPersistent()
 	g.closed = true
-	if _, err := c.read(
+	if _, err := c.readItems(
 		context.Background(),
 		1,
 		[]string{"A"},
@@ -309,7 +342,7 @@ func TestClosedAndRemovedGroupClassification(t *testing.T) {
 	) {
 		t.Fatal(err)
 	}
-	if _, err := c.read(
+	if _, err := c.readItems(
 		context.Background(),
 		99,
 		[]string{"A"},

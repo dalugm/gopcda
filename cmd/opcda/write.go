@@ -13,8 +13,8 @@ import (
 )
 
 func runWrite(ctx context.Context, srv server, id string, value any, out io.Writer) error {
-	status, err := srv.WriteItemWithStatus(ctx, id, value)
-	if err != nil && !errors.Is(err, opcda.ErrWriteAcknowledged) {
+	result, err := srv.WriteItem(ctx, id, value)
+	if result == nil {
 		return err
 	}
 	outputErr := json.NewEncoder(out).Encode(struct {
@@ -23,7 +23,7 @@ func runWrite(ctx context.Context, srv server, id string, value any, out io.Writ
 		Type         string `json:"type"`
 		Acknowledged bool   `json:"acknowledged"`
 		Clamped      bool   `json:"clamped,omitempty"`
-	}{id, value, fmt.Sprintf("%T", value), true, status == opcda.WriteClamped})
+	}{id, value, fmt.Sprintf("%T", value), true, result.Status == opcda.WriteClamped})
 	if outputErr != nil {
 		if err == nil {
 			err = opcda.ErrWriteAcknowledged

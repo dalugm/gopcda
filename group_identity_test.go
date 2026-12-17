@@ -60,14 +60,14 @@ func TestRemovedGroupRejectsOperationsAfterServerHandleReuse(t *testing.T) {
 	replacement, wire := registerTestGroup(t, s, 73)
 	for name, call := range map[string]func() error{
 		"add":  func() error { _, err := old.AddItems(t.Context(), []string{"B"}); return err },
-		"read": func() error { _, err := old.Read(t.Context(), SourceCache); return err },
+		"read": func() error { _, err := old.ReadAll(t.Context(), SourceCache); return err },
 		"read subset": func() error {
 			_, err := old.ReadItems(t.Context(), []string{"A"}, SourceDevice)
 			return err
 		},
 		"write copied group": func() error {
-			out, err := copyOfOld.Write(t.Context(), map[string]any{"A": float32(7)})
-			if !errors.Is(out["A"], ErrWriteNotAttempted) || !errors.Is(out["A"], ErrGroupClosed) {
+			out, err := copyOfOld.WriteItems(t.Context(), map[string]any{"A": float32(7)})
+			if !errors.Is(out["A"].Error, ErrWriteNotAttempted) || !errors.Is(out["A"].Error, ErrGroupClosed) {
 				return fmt.Errorf("removed group lost the unsent write outcome: %v", out)
 			}
 			return err
@@ -95,7 +95,7 @@ func TestRemovedGroupRejectsOperationsAfterServerHandleReuse(t *testing.T) {
 			serverWire.handles,
 		)
 	}
-	values, err := replacement.Read(t.Context(), SourceCache)
+	values, err := replacement.ReadAll(t.Context(), SourceCache)
 	if err != nil || len(values) != 1 || values[0].Value != float32(42) {
 		t.Fatalf("replacement group is unusable: %v %v", values, err)
 	}

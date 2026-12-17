@@ -30,21 +30,21 @@ const (
 type Item struct {
 	Error         error `json:"-"` // Per-item AddItems failure.
 	ItemID        string
-	ClientHandle  int
-	ServerHandle  int
+	ClientHandle  uint32
+	ServerHandle  uint32
 	CanonicalType uint16 // Server-declared VARTYPE; use the VT constants to interpret it.
 	AccessRights  uint32 // Server-declared bitmask of AccessRead and AccessWrite; unknown bits are preserved.
 }
 
-// AddItems adds items to this group.
-// AddItems returns one entry per requested ItemID in order, including duplicates
-// and requests canceled before dispatch. Item.Error carries per-item failure.
+// AddItems registers items and returns a snapshot for each requested ItemID
+// in input order, including duplicates and requests canceled before dispatch.
+// Item.Error carries per-item failure.
 // Completed batches retain their results if a later batch fails.
 // For pending items, Item.Error wraps the operation error's underlying cause.
 // AccessRights describes server-advertised capabilities, not an authorization
-// guarantee. Read and Write responses determine whether an operation succeeds.
-func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error) {
-	add := func(ctx context.Context, c connection, id int) ([]*Item, error) {
+// guarantee. The server decides access on each read or write.
+func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]Item, error) {
+	add := func(ctx context.Context, c connection, id int) ([]Item, error) {
 		items, err := c.addItems(ctx, id, itemIDs)
 		if reg := g.registration; reg != nil {
 			reg.remember(items)
@@ -54,9 +54,9 @@ func (g *Group) AddItems(ctx context.Context, itemIDs []string) ([]*Item, error)
 	items, err := groupCall(ctx, g, false, add)
 	if err != nil {
 		if items == nil {
-			items = make([]*Item, len(itemIDs))
+			items = make([]Item, len(itemIDs))
 			for i, id := range itemIDs {
-				items[i] = &Item{ItemID: id, Error: err}
+				items[i] = Item{ItemID: id, Error: err}
 			}
 		}
 		return items, fmt.Errorf("opcda: add items to group %q: %w", g.name, err)
@@ -72,19 +72,19 @@ func (g *Group) RevisedUpdateRate() time.Duration {
 	return time.Duration(g.updateRateMs) * time.Millisecond
 }
 
-// Read performs a synchronous read from source on all items in the group.
+// ReadAll synchronously reads all registered items from source.
 // Results follow registration order. Like ReadItems, it preserves observations
 // from completed batches alongside a later operation error.
-func (g *Group) Read(ctx context.Context, source ReadSource) ([]ReadResult, error) {
+func (g *Group) ReadAll(ctx context.Context, source ReadSource) ([]ReadResult, error) {
 	if err := source.validate(); err != nil {
 		err = g.server.operationError(ctx, err)
 		return nil, fmt.Errorf("opcda: read group %q: %w", g.name, err)
 	}
 	read := func(ctx context.Context, c connection, id int) ([]ReadResult, error) {
 		if reg := g.registration; reg != nil {
-			return reg.read(ctx, c, reg.ids, source == SourceCache)
+			return reg.readItems(ctx, c, reg.ids, source == SourceCache)
 		}
-		return c.readGroup(ctx, id, source == SourceCache)
+		return c.readAll(ctx, id, source == SourceCache)
 	}
 	results, err := groupCall(ctx, g, false, read)
 	if err != nil {
@@ -94,6 +94,7 @@ func (g *Group) Read(ctx context.Context, source ReadSource) ([]ReadResult, erro
 }
 
 // ReadItems performs a synchronous read from source on specific items.
+// Empty or nil itemIDs request no items. Use ReadAll to read the entire group.
 // If an operation fails, it returns only observed results, in request order,
 // alongside the error. Registered items in uncompleted batches are omitted.
 func (g *Group) ReadItems(
@@ -107,9 +108,9 @@ func (g *Group) ReadItems(
 	}
 	read := func(ctx context.Context, c connection, id int) ([]ReadResult, error) {
 		if reg := g.registration; reg != nil {
-			return reg.read(ctx, c, itemIDs, source == SourceCache)
+			return reg.readItems(ctx, c, itemIDs, source == SourceCache)
 		}
-		return c.read(ctx, id, itemIDs, source == SourceCache)
+		return c.readItems(ctx, id, itemIDs, source == SourceCache)
 	}
 	results, err := groupCall(ctx, g, false, read)
 	if err != nil {
@@ -118,32 +119,21 @@ func (g *Group) ReadItems(
 	return results, nil
 }
 
-// Write writes values to items in this group.
-// The returned map contains every requested ItemID: nil means acknowledged;
-// a non-nil value describes that item's failure. Always inspect the map, even
-// when the overall error is nil. An overall error stops the operation but keeps
-// earlier outcomes. errors.Is identifies ErrWriteNotAttempted for unsent items
-// and ErrWriteOutcomeUnknown for writes whose outcome could not be confirmed.
-// Writes are never automatically retried.
-// Use WriteWithResults to inspect the server's per-item success codes.
-func (g *Group) Write(ctx context.Context, values map[string]any) (map[string]error, error) {
-	results, err := g.WriteWithResults(ctx, values)
-	out := make(map[string]error, len(results))
-	for id, result := range results {
-		out[id] = result.Error
-	}
-	return out, err
-}
-
-// WriteWithResults performs the same write as Write and retains the per-item
-// success status, including WriteClamped. Completed batches keep their results
-// even if a later batch fails.
-func (g *Group) WriteWithResults(
+// WriteItems synchronously writes the supplied values to registered items.
+// Only ItemIDs in values are targeted. The result map contains an entry for
+// every requested ItemID, even if a later batch fails. Check each result's
+// Error before using its Status, even when the operation error is nil.
+// An acknowledged write can report WriteClamped.
+//
+// Use errors.Is on the item error to identify ErrWriteNotAttempted for unsent
+// items and ErrWriteOutcomeUnknown for unconfirmed writes. Writes are never
+// automatically retried.
+func (g *Group) WriteItems(
 	ctx context.Context,
 	values map[string]any,
-) (map[string]ItemWriteResult, error) {
-	write := func(ctx context.Context, c connection, id int) (map[string]ItemWriteResult, error) {
-		out, err := c.write(ctx, id, values)
+) (map[string]WriteResult, error) {
+	write := func(ctx context.Context, c connection, id int) (map[string]WriteResult, error) {
+		out, err := c.writeItems(ctx, id, values)
 		if reg := g.registration; reg != nil {
 			for id, outcome := range out {
 				if cause := reg.items[id]; cause != nil &&
@@ -160,7 +150,7 @@ func (g *Group) WriteWithResults(
 		if results == nil {
 			results = unattemptedWrites(values, err)
 		}
-		return results, fmt.Errorf("opcda: write to group %q: %w", g.name, err)
+		return results, fmt.Errorf("opcda: write items to group %q: %w", g.name, err)
 	}
 	return results, nil
 }

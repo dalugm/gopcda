@@ -152,7 +152,7 @@ func TestCanceledCloseCompletesLocalTeardown(t *testing.T) {
 					}
 				}
 				for range 2 {
-					if err := f.server.Close(ctx); !errors.Is(err, want) {
+					if err := f.server.CloseContext(ctx); !errors.Is(err, want) {
 						t.Fatalf("Close error = %v, want %v", err, want)
 					}
 				}
@@ -172,7 +172,7 @@ func TestCanceledCloseCompletesLocalTeardown(t *testing.T) {
 					f.groups[0].release()
 				}
 				synctest.Wait()
-				if err := f.server.Close(t.Context()); !errors.Is(err, want) {
+				if err := f.server.CloseContext(t.Context()); !errors.Is(err, want) {
 					t.Fatalf("subsequent Close lost its original error: %v", err)
 				}
 				f.checkClosed(t)
@@ -188,7 +188,7 @@ func TestClosePreservesGroupTransportErrors(t *testing.T) {
 		f.transports[1].closeErr = io.ErrUnexpectedEOF
 		f.transports[4].invoke = func(context.Context) error { return io.EOF }
 		for range 2 {
-			if err := f.server.Close(t.Context()); !errors.Is(err, io.ErrClosedPipe) ||
+			if err := f.server.CloseContext(t.Context()); !errors.Is(err, io.ErrClosedPipe) ||
 				!errors.Is(err, io.ErrUnexpectedEOF) || !errors.Is(err, io.EOF) {
 				t.Fatalf("Close lost a cleanup error: %v", err)
 			}
@@ -210,17 +210,17 @@ func TestCanceledCloseInterruptsGroupRead(t *testing.T) {
 		}
 		readDone := make(chan error, 1)
 		go func() {
-			_, err := group.Read(t.Context(), SourceCache)
+			_, err := group.ReadAll(t.Context(), SourceCache)
 			readDone <- err
 		}()
 		<-entered
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := f.server.Close(ctx); !errors.Is(err, context.Canceled) {
+		if err := f.server.CloseContext(ctx); !errors.Is(err, context.Canceled) {
 			t.Fatalf("Close error = %v", err)
 		}
 		if err := <-readDone; !errors.Is(err, context.Canceled) {
-			t.Fatalf("in-flight Read error = %v", err)
+			t.Fatalf("in-flight ReadAll error = %v", err)
 		}
 		synctest.Wait()
 		f.checkClosed(t)

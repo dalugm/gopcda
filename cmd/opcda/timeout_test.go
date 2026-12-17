@@ -22,14 +22,14 @@ type timeoutServer struct {
 	close  func(context.Context) error
 }
 
-func (s *timeoutServer) GetServerStatus(ctx context.Context) (*opcda.ServerStatus, error) {
+func (s *timeoutServer) Status(ctx context.Context) (*opcda.ServerStatus, error) {
 	if s.status != nil {
 		return nil, s.status(ctx)
 	}
-	return s.fakeServer.GetServerStatus(ctx)
+	return s.fakeServer.Status(ctx)
 }
 
-func (s *timeoutServer) Close(ctx context.Context) error {
+func (s *timeoutServer) CloseContext(ctx context.Context) error {
 	s.closed = true
 	if s.close != nil {
 		return s.close(ctx)

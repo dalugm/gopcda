@@ -141,10 +141,10 @@ func TestServerCloseReleasesActivatedReference(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := s.Close(ctx); err != nil {
+	if err := s.CloseContext(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Close(ctx); err != nil {
+	if err := s.CloseContext(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(wire.events, []string{"remove group", "bind", "release", "close"}) {
@@ -189,7 +189,7 @@ func TestServerClosePreservesReferenceReleaseErrors(t *testing.T) {
 				t.Fatal(err)
 			}
 			for range 2 {
-				err := s.Close(context.Background())
+				err := s.Close()
 				if !errors.Is(err, io.EOF) || !errors.Is(err, io.ErrClosedPipe) {
 					t.Fatalf("cleanup lost an error: %v", err)
 				}

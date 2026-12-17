@@ -56,6 +56,33 @@ func TestAddGroupBindingsPreserveUnicodeNameAndOptionalPointers(t *testing.T) {
 	}
 }
 
+func TestServerStatePreservesStatusCodes(t *testing.T) {
+	for _, tt := range []struct {
+		code binding.ServerState
+		want ServerState
+	}{
+		{binding.ServerStateStatusRunning, ServerRunning},
+		{binding.ServerStateStatusFailed, ServerFailed},
+		{binding.ServerStateStatusNoConfig, ServerNoConfig},
+		{binding.ServerStateStatusSuspended, ServerSuspended},
+		{binding.ServerStateStatusTest, ServerTest},
+		{6, ServerCommFault}, // OPC_STATUS_COMM_FAULT in the DA 3.0 IDL.
+		{0xffff, 0xffff},
+	} {
+		status, err := serverStatusFromResponse(&iopcserver.GetStatusResponse{
+			ServerStatus: &binding.ServerStatus{
+				StartTime:      &dtyp.Filetime{},
+				CurrentTime:    &dtyp.Filetime{},
+				LastUpdateTime: &dtyp.Filetime{},
+				ServerState:    tt.code,
+			},
+		})
+		if err != nil || status.State != tt.want {
+			t.Fatalf("server state %d: got %+v, %v, want %d", tt.code, status, err, tt.want)
+		}
+	}
+}
+
 func TestServerBindingsDecodeGeneratedResponses(t *testing.T) {
 	groupWire, err := ndr.Marshal(&iopcserver.AddGroupResponse{
 		That:              &dcom.ORPCThat{},
@@ -81,7 +108,7 @@ func TestServerBindingsDecodeGeneratedResponses(t *testing.T) {
 			StartTime:         &dtyp.Filetime{LowDateTime: 0x11111111, HighDateTime: 0x22222222},
 			CurrentTime:       &dtyp.Filetime{LowDateTime: 0x33333333, HighDateTime: 0x44444444},
 			LastUpdateTime:    &dtyp.Filetime{LowDateTime: 0x55555555, HighDateTime: 0x66666666},
-			ServerState:       1,
+			ServerState:       binding.ServerStateStatusRunning,
 			GroupCount:        2,
 			Bandwidth:         100,
 			MajorVersion:      3,

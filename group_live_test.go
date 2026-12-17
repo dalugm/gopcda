@@ -28,7 +28,7 @@ func TestLivePersistentRead(t *testing.T) {
 	defer func() {
 		closectx, done := cleanupContext()
 		defer done()
-		if err := s.Close(closectx); err != nil {
+		if err := s.CloseContext(closectx); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -58,7 +58,7 @@ func TestLivePersistentRead(t *testing.T) {
 	t.Log("AddItems", len(items), time.Since(start))
 	for i := range 3 {
 		start := time.Now()
-		result, err := g.Read(ctx, SourceDevice)
+		result, err := g.ReadAll(ctx, SourceDevice)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -66,13 +66,24 @@ func TestLivePersistentRead(t *testing.T) {
 		for _, r := range result {
 			if r.Error != nil {
 				failed++
-			} else if QualityIsGood(r.Quality) {
+			} else if r.Quality.IsGood() {
 				good++
 			} else {
 				bad++
 			}
 		}
-		t.Log("Read", i, len(result), time.Since(start), "good", good, "bad", bad, "failed", failed)
+		t.Log(
+			"ReadAll",
+			i,
+			len(result),
+			time.Since(start),
+			"good",
+			good,
+			"bad",
+			bad,
+			"failed",
+			failed,
+		)
 		if len(result) != len(ids) {
 			t.Fatal("wrong read count")
 		}

@@ -157,7 +157,7 @@ func TestBrowsePageSize(t *testing.T) {
 		s, f, _ := newHierarchyServer(t, binding.NamespaceTypeFlat)
 		s.conn.(*objectCleanupConnection).cfg = ServerConfig{BatchSize: 9, BrowsePageSize: tt.size}
 		f.names = []string{"A", "B", "C"}
-		ids, err := s.BrowseItemIDs(t.Context())
+		ids, err := s.BrowseItemIDs(t.Context(), "")
 		if err != nil || !slices.Equal(ids, f.names) || !slices.Equal(f.pageSizes, tt.want) {
 			t.Fatalf("size %d: ids=%v requests=%v err=%v", tt.size, ids, f.pageSizes, err)
 		}
@@ -184,7 +184,7 @@ func TestHierarchicalBrowse(t *testing.T) {
 		t.Fatalf("leaves=%v err=%v", leaves, err)
 	}
 	f.names = []string{"full.id"}
-	ids, err := s.BrowseItemIDsFiltered(t.Context(), "full*")
+	ids, err := s.BrowseItemIDs(t.Context(), "full*")
 	if err != nil || !slices.Equal(ids, f.names) {
 		t.Fatalf("flat=%v err=%v", ids, err)
 	}
@@ -237,7 +237,7 @@ func TestBrowseRejectsEnumerationAfterUnconfirmedMove(t *testing.T) {
 	if _, err := s.BrowseBranches(t.Context(), "", ""); !errors.Is(err, ErrBrowsePositionUnknown) {
 		t.Fatalf("branches at root: %v", err)
 	}
-	if _, err := s.BrowseItemIDs(t.Context()); !errors.Is(err, ErrBrowsePositionUnknown) {
+	if _, err := s.BrowseItemIDs(t.Context(), ""); !errors.Is(err, ErrBrowsePositionUnknown) {
 		t.Fatalf("flat browse: %v", err)
 	}
 	conn.bind = bind
@@ -259,7 +259,7 @@ func TestBrowseCanRepositionAfterServerRejectsMove(t *testing.T) {
 		t.Fatalf("rejected move: ids=%v err=%v", ids, err)
 	}
 	f.moveHRESULT = 0
-	if _, err := s.BrowseItemIDs(t.Context()); err != nil {
+	if _, err := s.BrowseItemIDs(t.Context(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.moves, []string{"area", ""}) ||
@@ -291,7 +291,7 @@ func TestHierarchicalBrowseGetItemIDFailure(t *testing.T) {
 				t.Fatalf("missing HRESULT in %v", err)
 			}
 		}
-		if _, err := s.BrowseItemIDs(t.Context()); err != nil {
+		if _, err := s.BrowseItemIDs(t.Context(), ""); err != nil {
 			t.Fatalf("flat browse after lookup failure: %v", err)
 		}
 	}
@@ -330,7 +330,7 @@ func TestHierarchicalBrowseWaitCanBeCanceled(t *testing.T) {
 		defer cancel()
 		waiting := make(chan error, 1)
 		go func() {
-			_, err := s.BrowseItemIDs(ctx)
+			_, err := s.BrowseItemIDs(ctx, "")
 			waiting <- err
 		}()
 		synctest.Wait()

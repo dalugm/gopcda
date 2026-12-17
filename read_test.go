@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/oiweiwei/go-msrpc/ndr"
 	iopcserver "github.com/oiweiwei/go-opcda/opc/opcda/iopcserver/v0"
@@ -39,15 +40,16 @@ func TestReadFloatQualityAndTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Value != float32(12.5) || result.Quality != 0xc0 || result.SourceTimestampMs != 0 {
+	if result.Value != float32(12.5) || result.Quality != 0xc0 ||
+		result.SourceTimestamp != time.Unix(0, 0).UTC() {
 		t.Fatalf("%+v", result)
 	}
-	binary.LittleEndian.PutUint16(b[28:], 0x18)
+	binary.LittleEndian.PutUint16(b[28:], 0xff1b)
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
 	result, err = r.singleResult("test.VALUE")
-	if err != nil || QualityIsGood(result.Quality) {
+	if err != nil || result.Quality != 0xff1b || !result.Quality.IsBad() {
 		t.Fatalf("%+v %v", result, err)
 	}
 	for n := range b {

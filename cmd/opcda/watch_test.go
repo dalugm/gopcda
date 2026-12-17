@@ -47,7 +47,12 @@ func TestWatchDefaults(t *testing.T) {
 
 func TestWatchStreamsOneObjectPerCycle(t *testing.T) {
 	g := &fakeReadGroup{results: []opcda.ReadResult{
-		{ItemID: "A", Value: float32(12.5), Quality: 0x18, SourceTimestampMs: 1000},
+		{
+			ItemID:          "A",
+			Value:           float32(12.5),
+			Quality:         0x18,
+			SourceTimestamp: time.UnixMilli(1000).UTC(),
+		},
 	}}
 	srv := &batchReadServer{group: g}
 	var out bytes.Buffer
@@ -148,7 +153,7 @@ func TestWatchCountsQualityClassesAndItemErrors(t *testing.T) {
 	g := &fakeReadGroup{}
 	var out bytes.Buffer
 	var ids []string
-	for class, quality := range []int16{0x00d8, 0x0018, 0x0144, 0x0080} {
+	for class, quality := range []opcda.Quality{0x00d8, 0x0018, 0x0144, 0x0080} {
 		for i := range class + 1 {
 			id := fmt.Sprintf("item-%d-%d", class, i)
 			ids = append(ids, id)

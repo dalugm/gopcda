@@ -34,17 +34,17 @@ func setItemResults[T any](dst map[string]T, ids []string, result T) {
 	}
 }
 
-func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*Item, error) {
+func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]Item, error) {
 	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
 		return nil, err
 	}
 	defer g.release()
-	out := make([]*Item, len(ids))
+	out := make([]Item, len(ids))
 	pending := []string{}
 	positions := map[string][]int{}
 	for i, id := range ids {
-		out[i] = &Item{ItemID: id}
+		out[i].ItemID = id
 		if err := validateItemID(id); err != nil {
 			out[i].Error = err
 			continue
@@ -59,7 +59,7 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 		positions[id] = append(positions[id], i)
 	}
 	// Preserve concrete results from completed batches, including rejections.
-	fail := func(remaining []string, err error) ([]*Item, error) {
+	fail := func(remaining []string, err error) ([]Item, error) {
 		cause := fmt.Errorf("item not added: %w", err)
 		for _, id := range remaining {
 			for _, i := range positions[id] {
@@ -137,13 +137,13 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]*
 }
 
 func (item *Item) setRegistration(v registeredItem) {
-	item.ClientHandle = int(v.client)
-	item.ServerHandle = int(v.handle)
+	item.ClientHandle = v.client
+	item.ServerHandle = v.handle
 	item.CanonicalType = v.canonical
 	item.AccessRights = v.rights
 }
 
-func (c *dcomConn) read(
+func (c *dcomConn) readItems(
 	ctx context.Context,
 	groupID int,
 	ids []string,
@@ -157,7 +157,7 @@ func (c *dcomConn) read(
 	return c.readLocked(ctx, g, ids, cache)
 }
 
-func (c *dcomConn) readGroup(
+func (c *dcomConn) readAll(
 	ctx context.Context,
 	groupID int,
 	cache bool,
@@ -232,17 +232,17 @@ func (c *dcomConn) readLocked(
 			}
 		}
 		if missing {
-			return partialResults(), errors.New("Read: missing result arrays")
+			return partialResults(), errors.New("read: missing result arrays")
 		}
 	}
 	return out, nil
 }
 
-func (c *dcomConn) write(
+func (c *dcomConn) writeItems(
 	ctx context.Context,
 	groupID int,
 	values map[string]any,
-) (map[string]ItemWriteResult, error) {
+) (map[string]WriteResult, error) {
 	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
 		return unattemptedWrites(values, err), err
@@ -253,14 +253,14 @@ func (c *dcomConn) write(
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	result := make(map[string]ItemWriteResult, len(values))
+	result := make(map[string]WriteResult, len(values))
 	known := []string{}
 	handles := []uint32{}
 	variants := []*oaut.Variant{}
 	for _, id := range ids {
 		v, ok := g.items[id]
 		if !ok {
-			result[id] = ItemWriteResult{
+			result[id] = WriteResult{
 				Error: errors.Join(ErrWriteNotAttempted, ErrItemNotRegistered),
 			}
 			continue
@@ -268,18 +268,18 @@ func (c *dcomConn) write(
 		// AddItems access rights are hints; the Write response decides permission.
 		variant, err := writeVariant(values[id])
 		if err != nil {
-			result[id] = ItemWriteResult{Error: errors.Join(ErrWriteNotAttempted, err)}
+			result[id] = WriteResult{Error: errors.Join(ErrWriteNotAttempted, err)}
 			continue
 		}
 		known = append(known, id)
 		handles = append(handles, v.handle)
 		variants = append(variants, variant)
-		result[id] = ItemWriteResult{Error: ErrWriteNotAttempted}
+		result[id] = WriteResult{Error: ErrWriteNotAttempted}
 	}
 	for start, end := range c.itemBatches(len(known)) {
 		if err := ctx.Err(); err != nil {
 			notSent := errors.Join(ErrWriteNotAttempted, err)
-			setItemResults(result, known[start:], ItemWriteResult{Error: notSent})
+			setItemResults(result, known[start:], WriteResult{Error: notSent})
 			return result, err
 		}
 		r := &batchWriteResponse{count: end - start}
@@ -295,24 +295,17 @@ func (c *dcomConn) write(
 				resp: r,
 			},
 		)
-		switch {
-		case err != nil:
+		if err != nil {
 			err = unknownWrite(err)
-		case r.hresult < 0:
-			err = hresultError("Write", "", r.hresult)
-		case len(r.errors) != end-start:
-			err = unknownWrite(errors.New("Write: missing item results"))
+		} else {
+			err = r.check(end - start)
 		}
 		if err != nil {
-			setItemResults(result, known[start:end], ItemWriteResult{Error: err})
+			setItemResults(result, known[start:end], WriteResult{Error: err})
 			return result, err
 		}
 		for i, id := range known[start:end] {
-			if r.errors[i] < 0 {
-				result[id] = ItemWriteResult{Error: hresultError("Write", id, r.errors[i])}
-			} else {
-				result[id] = ItemWriteResult{Status: WriteStatus(r.errors[i])}
-			}
+			result[id] = r.result(i, id)
 		}
 	}
 	return result, nil

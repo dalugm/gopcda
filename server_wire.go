@@ -65,11 +65,11 @@ func serverStatusFromResponse(r *iopcserver.GetStatusResponse) (*ServerStatus, e
 		LastUpdateTime: filetimeUTC(*s.LastUpdateTime),
 		VendorInfo:     s.VendorInformation,
 		ProductVersion: fmt.Sprintf("%d.%d.%d", s.MajorVersion, s.MinorVersion, s.BuildNumber),
-		State:          int(s.ServerState),
+		State:          ServerState(s.ServerState),
 	}, nil
 }
 
-func (c *dcomConn) getServerStatus(ctx context.Context) (*ServerStatus, error) {
+func (c *dcomConn) status(ctx context.Context) (*ServerStatus, error) {
 	if err := c.beginObjectOperation(); err != nil {
 		return nil, err
 	}

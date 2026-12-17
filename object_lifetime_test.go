@@ -49,7 +49,7 @@ func TestObjectOperationsRejectClosedSessionAndReleaseAdmission(t *testing.T) {
 			call := func(ctx context.Context) error {
 				switch operation {
 				case "status":
-					_, err := c.getServerStatus(ctx)
+					_, err := c.status(ctx)
 					return err
 				case "read":
 					_, err := c.readItem(ctx, "Item")

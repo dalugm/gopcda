@@ -87,14 +87,11 @@ func TestWriteValidation(t *testing.T) {
 	}
 	s := &Server{ctx: context.Background()}
 	for _, id := range []string{"", "a\x00b", "Pump.\xff", "Pump.\xc0\xaf"} {
-		if err := s.WriteItem(
+		if result, err := s.WriteItem(
 			context.Background(),
 			id,
 			float32(1),
-		); !errors.Is(
-			err,
-			ErrWriteNotAttempted,
-		) {
+		); result != nil || !errors.Is(err, ErrWriteNotAttempted) {
 			t.Fatalf("invalid ID: %v", err)
 		}
 	}
@@ -149,7 +146,7 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			status, err := writeSingleValue(
+			result, err := writeSingleValue(
 				t.Context(),
 				conn,
 				&dcom.IPID{},
@@ -168,8 +165,11 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 					hr.ItemID != "A" {
 					t.Errorf("lost server bad-rights HRESULT: %v", err)
 				}
-			case err != nil || status != WriteStatus(test.itemError):
-				t.Errorf("server-accepted write: status=%#x error=%v", status, err)
+			case err != nil || result == nil || result.Error != nil || result.Status != WriteStatus(test.itemError):
+				t.Errorf("server-accepted write: result=%+v error=%v", result, err)
+			}
+			if result != nil && err != nil {
+				t.Errorf("unexpected acknowledgement after failed write: %+v", result)
 			}
 			if errors.Is(err, ErrWriteNotAttempted) {
 				t.Errorf("explicit write was classified as not attempted: %v", err)
@@ -185,23 +185,28 @@ func TestSingleWritePreflightPreservesCause(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	srv := &Server{ctx: t.Context()}
-	if err := srv.WriteItem(
+	if result, err := srv.WriteItem(
 		ctx,
 		"A",
 		int32(1),
-	); !errors.Is(err, context.Canceled) ||
+	); result != nil || !errors.Is(err, context.Canceled) ||
 		!errors.Is(err, ErrWriteNotAttempted) {
 		t.Fatalf("canceled write: %v", err)
 	}
-	if err := srv.WriteItem(t.Context(), "A", math.NaN()); !errors.Is(err, ErrWriteNotAttempted) {
+	if result, err := srv.WriteItem(
+		t.Context(),
+		"A",
+		math.NaN(),
+	); result != nil ||
+		!errors.Is(err, ErrWriteNotAttempted) {
 		t.Fatalf("invalid value: %v", err)
 	}
 	srv.conn = &dcomConn{closed: true}
-	if err := srv.WriteItem(
+	if result, err := srv.WriteItem(
 		t.Context(),
 		"A",
 		int32(1),
-	); !errors.Is(err, ErrClosed) ||
+	); result != nil || !errors.Is(err, ErrClosed) ||
 		!errors.Is(err, ErrWriteNotAttempted) {
 		t.Fatalf("setup failure: %v", err)
 	}

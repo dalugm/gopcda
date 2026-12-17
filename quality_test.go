@@ -28,7 +28,7 @@ func TestQualityDescription(t *testing.T) {
 		{0x48, "Uncertain"},
 	} {
 		for _, extra := range []uint16{0, 1, 2, 3, 0xab00, 0xff03} {
-			if got := QualityDescription(int16(tt.raw | extra)); got != tt.want {
+			if got := Quality(tt.raw | extra).Description(); got != tt.want {
 				t.Errorf("quality %#04x: %q, want %q", tt.raw|extra, got, tt.want)
 			}
 		}
@@ -42,9 +42,9 @@ func TestQualityClassificationPreservesVendorAndLimitBits(t *testing.T) {
 	}{
 		{0xffdb, true, false, false}, {0xab1b, false, true, false}, {0xff57, false, false, true}, {0xff83, false, false, false},
 	} {
-		q := int16(tt.raw)
-		if QualityIsGood(q) != tt.good || QualityIsBad(q) != tt.bad ||
-			QualityIsUncertain(q) != tt.uncertain {
+		q := Quality(tt.raw)
+		if q.IsGood() != tt.good || q.IsBad() != tt.bad ||
+			q.IsUncertain() != tt.uncertain {
 			t.Errorf("misclassified %#04x", tt.raw)
 		}
 	}

@@ -309,7 +309,7 @@ func TestGroupCancellationBeforeRetentionPreservesSession(t *testing.T) {
 			t.Fatalf("group setup cancellation changed session keepalive: %v", c.keepaliveError())
 		}
 		existing, _ := registerTestGroup(t, &Server{ctx: t.Context(), conn: c}, 73)
-		values, err := existing.Read(t.Context(), SourceCache)
+		values, err := existing.ReadAll(t.Context(), SourceCache)
 		if err != nil || len(values) != 1 || values[0].Value != float32(42) {
 			t.Fatalf("group setup cancellation affected another group: %v %v", values, err)
 		}

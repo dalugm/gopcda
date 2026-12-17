@@ -194,13 +194,13 @@ func TestBrowseServerDisconnectCancels(t *testing.T) {
 			browse: func(ctx context.Context) ([]string, error) { disconnect(); <-ctx.Done(); return nil, ctx.Err() },
 		},
 	}
-	if _, err := s.BrowseItemIDs(context.Background()); !errors.Is(err, context.Canceled) {
+	if _, err := s.BrowseItemIDs(context.Background(), ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	s.conn = &browseConnection{
 		browse: func(context.Context) ([]string, error) { t.Fatal("called after disconnect"); return nil, nil },
 	}
-	if _, err := s.BrowseItemIDs(context.Background()); !errors.Is(err, context.Canceled) {
+	if _, err := s.BrowseItemIDs(context.Background(), ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

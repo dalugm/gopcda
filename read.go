@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom"
@@ -33,16 +34,16 @@ func (s ReadSource) validate() error {
 
 // ReadResult holds the result of a single item read.
 type ReadResult struct {
-	ItemID            string
-	Value             any // Standard scalars, time.Time, Currency, Decimal, ErrorCode, Array, Variant, or nil.
-	Quality           int16
-	SourceTimestampMs int64 // Server timestamp in Unix milliseconds; not proof of fresh device sampling.
-	Error             error `json:"-"` // Per-item failure; inspect before using the value, quality or timestamp.
+	ItemID          string
+	Value           any // Standard scalars, time.Time, Currency, Decimal, ErrorCode, Array, Variant, or nil.
+	Quality         Quality
+	SourceTimestamp time.Time // Server-supplied UTC time, including the original FILETIME precision.
+	Error           error     `json:"-"` // Check before using the value, quality or timestamp.
 }
 
 // ReadItem reads one full ItemID from the device using OPC DA 2 synchronous IO.
 // It creates a temporary group and removes it before returning. Bad/uncertain
-// quality is returned unchanged: callers must check QualityIsGood(result.Quality).
+// quality is returned unchanged. Check result.Quality.IsGood() before using the value.
 // Standard scalar, Array and BYREF Variant values are supported; unsupported
 // VARIANT types return an error. No point values are written.
 // If the read succeeds but cleanup fails, the result is returned with the error.

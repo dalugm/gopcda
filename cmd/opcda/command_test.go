@@ -27,7 +27,7 @@ type fakeServer struct {
 	closeErr    error
 }
 
-func (f *fakeServer) GetServerStatus(context.Context) (*opcda.ServerStatus, error) {
+func (f *fakeServer) Status(context.Context) (*opcda.ServerStatus, error) {
 	return &opcda.ServerStatus{VendorInfo: "SUPCON"}, f.err
 }
 
@@ -39,7 +39,7 @@ func (f *fakeServer) QueryOrganization(context.Context) (opcda.NamespaceOrganiza
 	return opcda.NamespaceHierarchical, f.err
 }
 
-func (f *fakeServer) BrowseItemIDsFiltered(_ context.Context, filter string) ([]string, error) {
+func (f *fakeServer) BrowseItemIDs(_ context.Context, filter string) ([]string, error) {
 	f.browses++
 	f.filter = filter
 	return []string{"A", "B"}, f.err
@@ -61,22 +61,25 @@ func (f *fakeServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, 
 		return nil, f.err
 	}
 	return &opcda.ReadResult{
-		ItemID:            id,
-		Value:             float32(12.5),
-		Quality:           0x18,
-		SourceTimestampMs: 1000,
+		ItemID:          id,
+		Value:           float32(12.5),
+		Quality:         0x18,
+		SourceTimestamp: time.UnixMilli(1000).UTC(),
 	}, nil
 }
 
-func (f *fakeServer) WriteItemWithStatus(
+func (f *fakeServer) WriteItem(
 	_ context.Context,
 	id string,
 	value any,
-) (opcda.WriteStatus, error) {
+) (*opcda.WriteResult, error) {
 	f.id = id
 	f.written = value
 	f.writes++
-	return f.writeStatus, f.err
+	if f.err != nil && !errors.Is(f.err, opcda.ErrWriteAcknowledged) {
+		return nil, f.err
+	}
+	return &opcda.WriteResult{Status: f.writeStatus}, f.err
 }
 
 func (f *fakeServer) AddGroup(
@@ -88,7 +91,7 @@ func (f *fakeServer) AddGroup(
 	return nil, errors.New("not expected in this test")
 }
 
-func (f *fakeServer) Close(context.Context) error { f.closed = true; return f.closeErr }
+func (f *fakeServer) CloseContext(context.Context) error { f.closed = true; return f.closeErr }
 
 func TestCommands(t *testing.T) {
 	for _, args := range [][]string{{"status"}, {"browse"}, {"browse", "--organization"}, {"browse", "--filter", "Pump.*"}, {"read", "13HAD10CT_AVE.VALUE"}} {

@@ -27,7 +27,7 @@ type ServerRegistration struct {
 	// RegisteredVersions lists the OPCEnum DA categories in ascending order.
 	// Registration alone does not establish interface support or conformance.
 	RegisteredVersions []string
-	Error              error
+	Error              error `json:"-"`
 }
 
 var opcEnumCLSID = opcenumlib.OPCServerListClassID.String()

@@ -261,10 +261,10 @@ func TestKeepaliveFailureRejectsServerOperations(t *testing.T) {
 	c.pingHealth.Store(&objectPinger{err: io.EOF})
 	s := &Server{ctx: t.Context(), conn: c}
 	for name, call := range map[string]func() error{
-		"status":     func() error { _, err := s.GetServerStatus(t.Context()); return err },
+		"status":     func() error { _, err := s.Status(t.Context()); return err },
 		"read":       func() error { _, err := s.ReadItem(t.Context(), "A"); return err },
-		"write":      func() error { return s.WriteItem(t.Context(), "A", float32(1)) },
-		"browse":     func() error { _, err := s.BrowseItemIDs(t.Context()); return err },
+		"write":      func() error { _, err := s.WriteItem(t.Context(), "A", float32(1)); return err },
+		"browse":     func() error { _, err := s.BrowseItemIDs(t.Context(), ""); return err },
 		"properties": func() error { _, err := s.ItemProperties(t.Context(), "A"); return err },
 		"group":      func() error { _, err := s.AddGroup(t.Context(), "test", time.Second, 0); return err },
 	} {
@@ -286,7 +286,7 @@ func TestGroupRemovalAfterKeepaliveFailure(t *testing.T) {
 		c.pingHealth.Store(&objectPinger{err: io.EOF})
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		if _, err := g.Read(ctx, SourceCache); !errors.Is(err, io.EOF) {
+		if _, err := g.ReadAll(ctx, SourceCache); !errors.Is(err, io.EOF) {
 			t.Fatalf("read lost the keepalive failure: %v", err)
 		}
 		if err := g.Remove(ctx); err != nil {

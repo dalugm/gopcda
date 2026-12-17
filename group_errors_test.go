@@ -10,43 +10,41 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 type groupErrorConn struct {
 	connection
 	err      error
 	calls    int
-	items    []*Item
+	items    []Item
 	reads    []ReadResult
+	writes   map[string]WriteResult
 	outcomes map[string]error
 }
 
-func (c *groupErrorConn) addItems(context.Context, int, []string) ([]*Item, error) {
+func (c *groupErrorConn) addItems(context.Context, int, []string) ([]Item, error) {
 	c.calls++
 	return c.items, c.err
 }
 
-func (c *groupErrorConn) readGroup(context.Context, int, bool) ([]ReadResult, error) {
+func (c *groupErrorConn) readAll(context.Context, int, bool) ([]ReadResult, error) {
 	c.calls++
 	return c.reads, c.err
 }
 
-func (c *groupErrorConn) read(context.Context, int, []string, bool) ([]ReadResult, error) {
+func (c *groupErrorConn) readItems(context.Context, int, []string, bool) ([]ReadResult, error) {
 	c.calls++
 	return c.reads, c.err
 }
 
-func (c *groupErrorConn) write(
+func (c *groupErrorConn) writeItems(
 	context.Context,
 	int,
 	map[string]any,
-) (map[string]ItemWriteResult, error) {
+) (map[string]WriteResult, error) {
 	c.calls++
-	results := make(map[string]ItemWriteResult, len(c.outcomes))
-	for id, err := range c.outcomes {
-		results[id] = ItemWriteResult{Error: err}
-	}
-	return results, c.err
+	return c.writes, c.err
 }
 
 func (c *groupErrorConn) removeItems(context.Context, int, []string) (map[string]error, error) {
@@ -74,13 +72,13 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 			return g.AddItems(ctx, []string{"A", "B"})
 		}},
 		{"read", "read group %q", func(ctx context.Context, g *Group) (any, error) {
-			return g.Read(ctx, SourceDevice)
+			return g.ReadAll(ctx, SourceDevice)
 		}},
 		{"read items", "read items from group %q", func(ctx context.Context, g *Group) (any, error) {
 			return g.ReadItems(ctx, []string{"A", "B"}, SourceCache)
 		}},
-		{"write", "write to group %q", func(ctx context.Context, g *Group) (any, error) {
-			return g.Write(ctx, map[string]any{"A": int32(1), "B": int32(2)})
+		{"write items", "write items to group %q", func(ctx context.Context, g *Group) (any, error) {
+			return g.WriteItems(ctx, map[string]any{"A": int32(1), "B": int32(2)})
 		}},
 		{"remove items", "remove items from group %q", func(ctx context.Context, g *Group) (any, error) {
 			return g.RemoveItems(ctx, []string{"A", "B"})
@@ -96,18 +94,22 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 			t.Run(operation.name+"/"+scenario, func(t *testing.T) {
 				itemErr := hresultError("item operation", "B", -1)
 				conn := &groupErrorConn{
-					items: []*Item{
+					items: []Item{
 						{ItemID: "A", ServerHandle: 1},
 						{ItemID: "B", Error: itemErr},
 					},
 					reads: []ReadResult{
 						{
-							ItemID:            "A",
-							Value:             float32(2),
-							Quality:           0x44,
-							SourceTimestampMs: 1234,
+							ItemID:          "A",
+							Value:           float32(2),
+							Quality:         0x44,
+							SourceTimestamp: time.UnixMilli(1234).UTC(),
 						},
 						{ItemID: "B", Error: itemErr},
+					},
+					writes: map[string]WriteResult{
+						"A": {Status: WriteClamped},
+						"B": {Error: itemErr},
 					},
 					outcomes: map[string]error{"A": nil, "B": itemErr},
 				}
@@ -119,9 +121,9 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 				switch scenario {
 				case "transport":
 					cause = io.EOF
-					if operation.name == "write" {
+					if operation.name == "write items" {
 						cause = unknownWrite(cause)
-						conn.outcomes["B"] = cause
+						conn.writes["B"] = WriteResult{Error: cause}
 					}
 				case "HRESULT":
 					cause = hresultError("group operation", "", -1)
@@ -141,6 +143,7 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 				}
 				conn.err = cause
 				wantReads := slices.Clone(conn.reads)
+				wantWrites := maps.Clone(conn.writes)
 				wantOutcomes := maps.Clone(conn.outcomes)
 				result, err := operation.call(ctx, g)
 				if !errors.Is(err, cause) {
@@ -158,7 +161,7 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 						t.Fatalf("lost HRESULT identity: %v", err)
 					}
 				}
-				if scenario == "transport" && operation.name == "write" &&
+				if scenario == "transport" && operation.name == "write items" &&
 					(!errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(err, io.EOF)) {
 					t.Fatalf("lost unknown write outcome: %v", err)
 				}
@@ -166,14 +169,26 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 					if conn.calls != 0 {
 						t.Fatal("operation reached transport after local rejection")
 					}
-					if items, ok := result.([]*Item); ok {
+					if items, ok := result.([]Item); ok {
 						if len(items) != 2 {
 							t.Fatalf("missing rejected registrations: %v", items)
 						}
 						for i, id := range []string{"A", "B"} {
-							if items[i] == nil || items[i].ItemID != id ||
+							if items[i].ItemID != id ||
 								!errors.Is(items[i].Error, cause) {
 								t.Fatalf("lost registration failure for %q: %+v", id, items[i])
+							}
+						}
+					}
+					if writes, ok := result.(map[string]WriteResult); ok {
+						if len(writes) != 2 {
+							t.Fatalf("missing rejected writes: %v", writes)
+						}
+						for _, id := range []string{"A", "B"} {
+							itemErr := writes[id].Error
+							if !errors.Is(itemErr, cause) ||
+								!errors.Is(itemErr, ErrWriteNotAttempted) {
+								t.Fatalf("lost local write outcome for %q: %v", id, itemErr)
 							}
 						}
 					}
@@ -182,8 +197,7 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 							t.Fatalf("missing rejected items: %v", outcomes)
 						}
 						for _, itemErr := range outcomes {
-							if !errors.Is(itemErr, cause) ||
-								(operation.name == "write" && !errors.Is(itemErr, ErrWriteNotAttempted)) {
+							if !errors.Is(itemErr, cause) {
 								t.Fatalf("lost local item outcome: %v", itemErr)
 							}
 						}
@@ -194,8 +208,8 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 					t.Fatalf("operation attempted %d times, want once", conn.calls)
 				}
 				switch values := result.(type) {
-				case []*Item:
-					if !reflect.DeepEqual(values, []*Item{
+				case []Item:
+					if !reflect.DeepEqual(values, []Item{
 						{ItemID: "A", ServerHandle: 1},
 						{ItemID: "B", Error: itemErr},
 					}) {
@@ -204,6 +218,10 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 				case []ReadResult:
 					if !reflect.DeepEqual(values, wantReads) {
 						t.Fatalf("read observations changed: %+v", values)
+					}
+				case map[string]WriteResult:
+					if !maps.Equal(values, wantWrites) {
+						t.Fatalf("write results changed: %+v", values)
 					}
 				case map[string]error:
 					if !reflect.DeepEqual(values, wantOutcomes) {
@@ -223,7 +241,7 @@ func TestGroupReadValidationIncludesOperationContext(t *testing.T) {
 		if subset {
 			_, err = g.ReadItems(t.Context(), nil, 0)
 		} else {
-			_, err = g.Read(t.Context(), 0)
+			_, err = g.ReadAll(t.Context(), 0)
 		}
 		if err == nil || !strings.Contains(err.Error(), `group "process"`) || conn.calls != 0 {
 			t.Fatalf("invalid source lost group context or reached transport: %v", err)

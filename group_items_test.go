@@ -27,6 +27,7 @@ func TestItemAccessConstantsMatchBindings(t *testing.T) {
 
 func TestGroupAddItemsPreservesRegistrationMetadata(t *testing.T) {
 	c, persistent, wire := testPersistent()
+	persistent.nextClientHandle = 0x7fffffff
 	g := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
 	want := map[string]struct {
 		canonical uint16
@@ -90,11 +91,14 @@ func TestGroupAddItemsPreservesRegistrationMetadata(t *testing.T) {
 	if items[0].ServerHandle != items[6].ServerHandle || wire.calls.Load() != 1 {
 		t.Fatal("duplicate registration did not reuse its handle")
 	}
-	if items[0] == items[6] {
-		t.Fatal("duplicate entries share a mutable Item")
+	if items[0].ClientHandle != 0x80000000 || items[0].ServerHandle != 0x80000000 {
+		t.Fatalf("lost high bit of registration handles: %+v", items[0])
 	}
 	// Returned metadata is a snapshot; changing it must not corrupt the cache.
 	items[0].CanonicalType, items[0].AccessRights = VTEmpty, AccessWrite
+	if items[6].CanonicalType != VTR8 || items[6].AccessRights != AccessRead {
+		t.Fatal("modifying an entry changed a duplicate")
+	}
 	again, err := g.AddItems(t.Context(), ids[:5])
 	if err != nil || len(again) != 5 || wire.calls.Load() != 1 {
 		t.Fatalf(
@@ -212,9 +216,9 @@ func TestGroupRemoveItemsUpdatesReadAndRegistration(t *testing.T) {
 	if _, exists := persistent.items["A"]; exists {
 		t.Fatal("removed item still registered")
 	}
-	read, err := g.Read(context.Background(), SourceCache)
+	read, err := g.ReadAll(context.Background(), SourceCache)
 	if err != nil || len(read) != 2 || read[0].ItemID != "B" || read[1].ItemID != "C" {
-		t.Fatalf("Read = %+v, %v", read, err)
+		t.Fatalf("ReadAll = %+v, %v", read, err)
 	}
 	again, err := g.AddItems(context.Background(), []string{"A", "B"})
 	if err != nil || again[0].ServerHandle == oldHandle ||

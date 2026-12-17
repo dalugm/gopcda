@@ -84,7 +84,7 @@ func newRecoveryTestConn(firstID int) *recoveryTestConn {
 	}
 }
 func (c *recoveryTestConn) sessionFailure() <-chan struct{} { return c.failed }
-func (c *recoveryTestConn) getServerStatus(context.Context) (*ServerStatus, error) {
+func (c *recoveryTestConn) status(context.Context) (*ServerStatus, error) {
 	return &ServerStatus{}, c.statusErr
 }
 
@@ -112,7 +112,7 @@ func (c *recoveryTestConn) addGroup(
 	return c.registerGroup(g)
 }
 
-func (c *recoveryTestConn) addItems(ctx context.Context, id int, ids []string) ([]*Item, error) {
+func (c *recoveryTestConn) addItems(ctx context.Context, id int, ids []string) ([]Item, error) {
 	if c.beforeAdd != nil {
 		c.beforeAdd(ctx)
 	}
@@ -154,7 +154,7 @@ func connectTestSessions(t *testing.T, auto bool, sessions ...connection) *Serve
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := s.Close(context.Background()); err != nil {
+		if err := s.Close(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -192,11 +192,11 @@ func TestReconnectRestoresGroupAndReportsIndividualFailures(t *testing.T) {
 	}
 
 	first.wire.fail = io.EOF
-	written, err := g.Write(ctx, map[string]any{"A": float32(1)})
-	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(written["A"], io.EOF) {
+	written, err := g.WriteItems(ctx, map[string]any{"A": float32(1)})
+	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(written["A"].Error, io.EOF) {
 		t.Fatal(written, err)
 	}
-	got, err := g.Read(ctx, SourceDevice)
+	got, err := g.ReadAll(ctx, SourceDevice)
 	if err != nil || len(got) != 2 || got[0].ItemID != "A" || got[0].Error != nil ||
 		got[1].ItemID != "B" {
 		t.Fatal(got, err)
@@ -211,7 +211,7 @@ func TestReconnectRestoresGroupAndReportsIndividualFailures(t *testing.T) {
 		g.RevisedUpdateRate() != 350*time.Millisecond {
 		t.Fatal("wrong session, group state or write replay")
 	}
-	if _, err := discard.Read(ctx, SourceCache); !errors.Is(err, ErrGroupClosed) {
+	if _, err := discard.ReadAll(ctx, SourceCache); !errors.Is(err, ErrGroupClosed) {
 		t.Fatal(err)
 	}
 	subset, err := g.ReadItems(ctx, []string{"B", "A", "B"}, SourceCache)
@@ -220,11 +220,11 @@ func TestReconnectRestoresGroupAndReportsIndividualFailures(t *testing.T) {
 		!errors.Is(subset[2].Error, ErrItemNotRegistered) {
 		t.Fatal(subset, err)
 	}
-	written, err = g.Write(ctx, map[string]any{"B": true})
-	if err != nil || !errors.Is(written["B"], ErrWriteNotAttempted) {
+	written, err = g.WriteItems(ctx, map[string]any{"B": true})
+	if err != nil || !errors.Is(written["B"].Error, ErrWriteNotAttempted) {
 		t.Fatal(written, err)
 	}
-	if _, ok := errors.AsType[*HRESULTError](written["B"]); !ok {
+	if _, ok := errors.AsType[*HRESULTError](written["B"].Error); !ok {
 		t.Fatal(written)
 	}
 	second.wire.reject = ""
@@ -232,7 +232,7 @@ func TestReconnectRestoresGroupAndReportsIndividualFailures(t *testing.T) {
 	if err != nil || items[0].ServerHandle == previous || items[1].Error != nil {
 		t.Fatal(items, err)
 	}
-	got, err = g.Read(ctx, SourceDevice)
+	got, err = g.ReadAll(ctx, SourceDevice)
 	if err != nil || len(got) != 2 || got[1].Error != nil {
 		t.Fatal(got, err)
 	}
@@ -266,7 +266,7 @@ func TestReconnectIntervalAfterDialAndRestoreFailures(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() {
-			if err := s.Close(context.Background()); err != nil {
+			if err := s.Close(); err != nil {
 				t.Error(err)
 			}
 		})
@@ -308,7 +308,7 @@ func TestCloseDuringReconnectInterval(t *testing.T) {
 		close(first.failed)
 		synctest.Wait()
 		start := time.Now()
-		if err := s.Close(t.Context()); err != nil {
+		if err := s.CloseContext(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		if elapsed := time.Since(start); elapsed != 0 || attempts != 2 {
@@ -349,37 +349,37 @@ func TestReconnectWaitAndCloseDuringDial(t *testing.T) {
 		<-redial
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		results, err := g.Write(ctx, map[string]any{"A": true})
+		results, err := g.WriteItems(ctx, map[string]any{"A": true})
 		if !errors.Is(err, context.DeadlineExceeded) ||
-			!errors.Is(results["A"], ErrWriteNotAttempted) {
+			!errors.Is(results["A"].Error, ErrWriteNotAttempted) {
 			t.Fatal(results, err)
 		}
 		addCtx, stop := context.WithTimeout(t.Context(), time.Second)
 		defer stop()
 		items, err := g.AddItems(addCtx, []string{"A", "A"})
-		if !errors.Is(err, context.DeadlineExceeded) || len(items) != 2 || items[0] == items[1] {
+		if !errors.Is(err, context.DeadlineExceeded) || len(items) != 2 {
 			t.Fatalf("registration while reconnecting: %+v, %v", items, err)
 		}
 		for _, item := range items {
-			if item == nil || item.ItemID != "A" ||
+			if item.ItemID != "A" ||
 				!errors.Is(item.Error, context.DeadlineExceeded) {
 				t.Fatalf("lost registration timeout: %+v", item)
 			}
 		}
 		done := make(chan error, 3)
-		go func() { _, err := s.GetServerStatus(t.Context()); done <- err }()
-		go func() { _, err := g.Read(t.Context(), SourceCache); done <- err }()
+		go func() { _, err := s.Status(t.Context()); done <- err }()
+		go func() { _, err := g.ReadAll(t.Context(), SourceCache); done <- err }()
 		synctest.Wait()
 		// The read holds the group gate until recovery or cancellation.
 		go func() {
-			results, err := g.Write(t.Context(), map[string]any{"A": true})
-			if !errors.Is(results["A"], ErrWriteNotAttempted) {
+			results, err := g.WriteItems(t.Context(), map[string]any{"A": true})
+			if !errors.Is(results["A"].Error, ErrWriteNotAttempted) {
 				t.Errorf("queued write lost its outcome: %v", results)
 			}
 			done <- err
 		}()
 		synctest.Wait()
-		if err := s.Close(t.Context()); err != nil {
+		if err := s.CloseContext(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		for range 3 {
@@ -470,7 +470,7 @@ func TestReconnectOnlyOnSessionLoss(t *testing.T) {
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded, ErrItemNotRegistered, hresultError("GetStatus", "", -1)} {
 			first.statusErr = cause
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			_, err := s.GetServerStatus(ctx)
+			_, err := s.Status(ctx)
 			cancel()
 			if !errors.Is(err, cause) {
 				t.Fatal(err)
@@ -478,13 +478,13 @@ func TestReconnectOnlyOnSessionLoss(t *testing.T) {
 		}
 		if !auto {
 			first.statusErr = io.EOF
-			if _, err := s.GetServerStatus(t.Context()); !errors.Is(err, io.EOF) {
+			if _, err := s.Status(t.Context()); !errors.Is(err, io.EOF) {
 				t.Fatal(err)
 			}
 		}
 		first.statusErr = nil
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		_, err := s.GetServerStatus(ctx)
+		_, err := s.Status(ctx)
 		cancel()
 		if err != nil || first.closed {
 			t.Fatal("healthy session replaced", err)
@@ -503,12 +503,12 @@ func TestReconnectAfterPersistentRPCNetworkTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.wire.fail = fmt.Errorf("read buffer: %w", context.DeadlineExceeded)
-	results, err := g.Write(t.Context(), map[string]any{"A": true})
+	results, err := g.WriteItems(t.Context(), map[string]any{"A": true})
 	if !errors.Is(err, context.DeadlineExceeded) ||
-		!errors.Is(results["A"], ErrWriteOutcomeUnknown) {
+		!errors.Is(results["A"].Error, ErrWriteOutcomeUnknown) {
 		t.Fatalf("write = %v, %v", results, err)
 	}
-	values, err := g.Read(t.Context(), SourceDevice)
+	values, err := g.ReadAll(t.Context(), SourceDevice)
 	if err != nil || len(values) != 1 || values[0].Error != nil || !first.closed {
 		t.Fatalf("read after recovery = %v, %v", values, err)
 	}
@@ -545,7 +545,7 @@ func TestReconnectOnMissingServerObject(t *testing.T) {
 
 			var err error
 			if tt.write {
-				err = s.WriteItem(ctx, "Pump.Value", float32(1))
+				_, err = s.WriteItem(ctx, "Pump.Value", float32(1))
 				if !errors.Is(err, ErrWriteNotAttempted) {
 					t.Fatalf("write outcome = %v", err)
 				}
@@ -602,7 +602,7 @@ func TestReconnectFinishesAdmittedRegistrationsBeforeRestoring(t *testing.T) {
 		if err := <-added; err != nil {
 			t.Fatal(err)
 		}
-		got, err := g.Read(t.Context(), SourceCache)
+		got, err := g.ReadAll(t.Context(), SourceCache)
 		if err != nil || len(got) != 1 || got[0].ItemID != "A" || got[0].Error != nil ||
 			!first.closed {
 			t.Fatal(got, err)
@@ -635,11 +635,11 @@ func TestReconnectDiscardsInterruptedRestoreAndIsolatesRejectedGroups(t *testing
 			t.Fatal(err)
 		}
 		close(first.failed)
-		got, err := retained.Read(t.Context(), SourceCache)
+		got, err := retained.ReadAll(t.Context(), SourceCache)
 		if err != nil || len(got) != 1 || got[0].Error != nil || !broken.closed {
 			t.Fatal(got, err)
 		}
-		if _, err := rejected.Read(t.Context(), SourceCache); !errors.Is(err, healthy.groupErr) {
+		if _, err := rejected.ReadAll(t.Context(), SourceCache); !errors.Is(err, healthy.groupErr) {
 			t.Fatal(err)
 		}
 		if err := rejected.Remove(t.Context()); err != nil {
@@ -675,10 +675,10 @@ func TestReconnectReportsCleanupFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 	close(first.failed)
-	if _, err := s.GetServerStatus(t.Context()); err != nil {
+	if _, err := s.Status(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Close(
+	if err := s.CloseContext(
 		t.Context(),
 	); !errors.Is(err, first.closeErr) ||
 		!errors.Is(err, second.closeErr) {
@@ -702,7 +702,7 @@ func TestRecoveryReleasesRegistrationsOnTeardown(t *testing.T) {
 			if operation == "remove group" {
 				err = g.Remove(ctx)
 			} else {
-				err = s.Close(ctx)
+				err = s.CloseContext(ctx)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -749,7 +749,7 @@ func TestConfiguredBatchesAcrossReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if err := s.Close(t.Context()); err != nil {
+		if err := s.CloseContext(t.Context()); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -768,7 +768,7 @@ func TestConfiguredBatchesAcrossReconnect(t *testing.T) {
 		)
 	}
 	close(first.failed)
-	rows, err := g.Read(ctx, SourceCache)
+	rows, err := g.ReadAll(ctx, SourceCache)
 	if err != nil || len(rows) != len(ids) || second.wire.calls.Load() != 6 {
 		t.Fatalf(
 			"restore and read: %d items, %d calls, %v",
@@ -784,13 +784,13 @@ func TestConfiguredBatchesAcrossReconnect(t *testing.T) {
 		}
 		values[id] = int32(i)
 	}
-	writes, err := g.Write(ctx, values)
+	writes, err := g.WriteItems(ctx, values)
 	if err != nil || len(writes) != len(ids) || second.wire.calls.Load() != 9 {
 		t.Fatalf("write: %v, %d calls, %v", writes, second.wire.calls.Load(), err)
 	}
 	// The test server rejects the second item of each write RPC.
 	for i, id := range ids {
-		if (writes[id] != nil) != (i%2 == 1) {
+		if (writes[id].Error != nil) != (i%2 == 1) {
 			t.Fatalf("misplaced write status for %q: %v", id, writes[id])
 		}
 	}
@@ -798,7 +798,7 @@ func TestConfiguredBatchesAcrossReconnect(t *testing.T) {
 	if err != nil || len(removed) != len(ids) || second.wire.calls.Load() != 12 {
 		t.Fatalf("remove: %v, %d calls, %v", removed, second.wire.calls.Load(), err)
 	}
-	rows, err = g.Read(ctx, SourceCache)
+	rows, err = g.ReadAll(ctx, SourceCache)
 	if err != nil || len(rows) != 0 || second.wire.calls.Load() != 12 {
 		t.Fatalf("empty group read: %v, %v", rows, err)
 	}
@@ -880,7 +880,7 @@ func TestReconnectRestoresOnlyConfirmedBatchMutations(t *testing.T) {
 			if !errors.Is(err, io.EOF) {
 				t.Fatal(err)
 			}
-			got, err := g.Read(ctx, SourceCache)
+			got, err := g.ReadAll(ctx, SourceCache)
 			if err != nil || len(got) != len(want) {
 				t.Fatalf("restored %d of %d, err=%v", len(got), len(want), err)
 			}
@@ -908,13 +908,13 @@ func TestCloseCancelsGroupRestoration(t *testing.T) {
 		}
 		close(first.failed)
 		<-entered
-		if err := s.Close(t.Context()); err != nil {
+		if err := s.CloseContext(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		if !first.closed || !second.closed {
 			t.Fatal("session survived Close")
 		}
-		if _, err := g.Read(t.Context(), SourceCache); !errors.Is(err, ErrClosed) {
+		if _, err := g.ReadAll(t.Context(), SourceCache); !errors.Is(err, ErrClosed) {
 			t.Fatal(err)
 		}
 	})

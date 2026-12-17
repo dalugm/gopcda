@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/ndr"
@@ -158,7 +159,7 @@ func TestBatchReadFailurePreservesObservedResults(t *testing.T) {
 			ids = append(ids, "missing after")
 			wantIDs = append(wantIDs, "missing after")
 
-			result, err := c.read(t.Context(), 1, ids, true)
+			result, err := c.readItems(t.Context(), 1, ids, true)
 			if err == nil {
 				t.Fatal("expected second-batch failure")
 			}
@@ -199,12 +200,12 @@ func TestBatchReadFailurePreservesObservedResults(t *testing.T) {
 					}
 					continue
 				}
-				quality := int16(0xc0)
+				quality := Quality(0xc0)
 				if handle == 9 {
 					quality = 0x44
 				}
 				if got.Error != nil || got.Value != float32(handle) || got.Quality != quality ||
-					got.SourceTimestampMs != -11644473600000 {
+					got.SourceTimestamp != time.Date(1601, 1, 1, 0, 0, 0, 0, time.UTC) {
 					t.Fatalf("%s lost observed data: %+v", wantID, got)
 				}
 			}
@@ -237,7 +238,7 @@ func TestBatchWritePreflightReturnsNotAttempted(t *testing.T) {
 				c.pingHealth.Store(pinger)
 			}
 			values := map[string]any{"A": float32(1), "B": true}
-			result, err := c.write(ctx, 1, values)
+			result, err := c.writeItems(ctx, 1, values)
 			if !errors.Is(err, cause) {
 				t.Fatalf("call error = %v, want cause %v", err, cause)
 			}
@@ -268,7 +269,7 @@ func TestBatchWriteLocalFailuresAreNotAttempted(t *testing.T) {
 	g.items["unsupported"] = registeredItem{handle: 3, rights: 3}
 	g.items["invalid string"] = registeredItem{handle: 4, rights: 3}
 	g.items["valid"] = registeredItem{handle: 5, rights: 3}
-	result, err := c.write(t.Context(), 1, map[string]any{
+	result, err := c.writeItems(t.Context(), 1, map[string]any{
 		"missing":        true,
 		"nonfinite":      math.Inf(1),
 		"unsupported":    struct{}{},
@@ -340,7 +341,7 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				t.Fatalf("lost server access rights hint: %+v", items[0])
 			}
 			before := wire.calls.Load()
-			result, err := c.write(t.Context(), 1, map[string]any{"A": float32(1)})
+			result, err := c.writeItems(t.Context(), 1, map[string]any{"A": float32(1)})
 			item, ok := result["A"]
 			itemErr := item.Error
 			if !ok || len(result) != 1 {
@@ -379,7 +380,7 @@ func TestBatchReadGroupUsesCurrentRegistrationOrder(t *testing.T) {
 	g, _, wire := removalTestGroup(t)
 	checkOrder := func(want ...string) {
 		t.Helper()
-		result, err := g.Read(t.Context(), SourceCache)
+		result, err := g.ReadAll(t.Context(), SourceCache)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -446,7 +447,7 @@ func TestCancellationBetweenItemBatches(t *testing.T) {
 			var err error
 			switch operation {
 			case "add":
-				var items []*Item
+				var items []Item
 				items, err = c.addItems(ctx, 1, append(ids, last))
 				if len(g.items) != DefaultBatchSize || len(items) != len(ids)+1 ||
 					items[0].Error != nil || !errors.Is(items[DefaultBatchSize].Error, context.Canceled) ||
@@ -455,7 +456,7 @@ func TestCancellationBetweenItemBatches(t *testing.T) {
 				}
 			case "read":
 				var values []ReadResult
-				values, err = c.read(ctx, 1, append(ids, "unknown"), true)
+				values, err = c.readItems(ctx, 1, append(ids, "unknown"), true)
 				if len(values) != DefaultBatchSize+1 ||
 					values[DefaultBatchSize-1].ItemID != ids[DefaultBatchSize-1] ||
 					!errors.Is(values[DefaultBatchSize].Error, ErrItemNotRegistered) {
@@ -495,7 +496,7 @@ func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
 		g.items[id] = registeredItem{handle: uint32(i + 1)}
 		values[id] = int32(1)
 	}
-	results, err := group.WriteWithResults(ctx, values)
+	results, err := group.WriteItems(ctx, values)
 	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrWriteOutcomeUnknown) ||
 		wire.calls.Load() != 1 ||
 		len(results) != len(values) {

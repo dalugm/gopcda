@@ -43,16 +43,11 @@ func (s *Server) QueryOrganization(ctx context.Context) (NamespaceOrganization, 
 }
 
 // BrowseItemIDs returns sorted, unique, full ItemIDs using OPC DA 2 flat
-// browsing (OPC_FLAT). It does not create groups or read/write point values.
-// Servers without DA2 flat browsing return an error; no partial list is returned.
-// ctx controls the operation; disconnecting the Server also cancels it.
-func (s *Server) BrowseItemIDs(ctx context.Context) ([]string, error) {
-	return s.BrowseItemIDsFiltered(ctx, "")
-}
-
-// BrowseItemIDsFiltered performs the same DA2 flat browse as BrowseItemIDs
-// with a server-specific filter. An empty filter requests all items.
-func (s *Server) BrowseItemIDsFiltered(ctx context.Context, filter string) ([]string, error) {
+// browsing (OPC_FLAT). An empty filter requests the entire address space.
+// Filter syntax depends on the server. Use BrowseBranches or BrowseLeaves
+// to browse one level of a hierarchical namespace.
+// No groups are created or values read. Errors return no partial list.
+func (s *Server) BrowseItemIDs(ctx context.Context, filter string) ([]string, error) {
 	return s.browse(ctx, browseQuery{kind: opcdabinding.BrowseTypeFlat, filter: filter})
 }
 

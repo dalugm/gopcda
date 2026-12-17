@@ -31,7 +31,7 @@ func (r *batchReadResponse) singleResult(id string) (ReadResult, error) {
 		return ReadResult{}, hresultError("Read", "", r.hresult)
 	}
 	if len(r.errors) != 1 {
-		return ReadResult{}, errors.New("Read: missing item HRESULT")
+		return ReadResult{}, errors.New("read: missing item HRESULT")
 	}
 	var state *binding.ItemState
 	if len(r.states) == 1 {
@@ -45,16 +45,16 @@ func readItemResult(id string, state *binding.ItemState, code int32) (ReadResult
 		return ReadResult{}, hresultError("Read", id, code)
 	}
 	if state == nil || state.Timestamp == nil || state.DataValue == nil {
-		return ReadResult{}, errors.New("Read: missing item state or VARIANT")
+		return ReadResult{}, errors.New("read: missing item state or VARIANT")
 	}
 	value, err := scalarValue(state.DataValue)
 	if err != nil {
 		return ReadResult{}, err
 	}
 	return ReadResult{
-		ItemID:            id,
-		Value:             value,
-		Quality:           int16(state.Quality),
-		SourceTimestampMs: filetimeUTC(*state.Timestamp).UnixMilli(),
+		ItemID:          id,
+		Value:           value,
+		Quality:         Quality(state.Quality),
+		SourceTimestamp: filetimeUTC(*state.Timestamp),
 	}, nil
 }

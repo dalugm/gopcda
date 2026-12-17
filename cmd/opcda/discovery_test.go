@@ -224,7 +224,7 @@ func TestAvailableInterfacesByVersion(t *testing.T) {
 
 type blockedStatusServer struct{ fakeServer }
 
-func (s *blockedStatusServer) GetServerStatus(
+func (s *blockedStatusServer) Status(
 	ctx context.Context,
 ) (*opcda.ServerStatus, error) {
 	<-ctx.Done()

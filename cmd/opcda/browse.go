@@ -69,7 +69,7 @@ func (b browseOptions) run(ctx context.Context, srv server, out, diagnostics io.
 	case b.leaves:
 		ids, err = srv.BrowseLeaves(ctx, b.parent, b.filter)
 	default:
-		ids, err = srv.BrowseItemIDsFiltered(ctx, b.filter)
+		ids, err = srv.BrowseItemIDs(ctx, b.filter)
 	}
 	if err != nil {
 		return err

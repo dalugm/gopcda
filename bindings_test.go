@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"testing"
+	"time"
 
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 	"github.com/oiweiwei/go-msrpc/ndr"
@@ -71,7 +72,7 @@ func TestBindingsReadLengthCountedBSTR(t *testing.T) {
 		}
 		result, err := response.singleResult("A")
 		if err != nil || result.Value != text || result.Quality != 0xc0 ||
-			result.SourceTimestampMs != 0 {
+			result.SourceTimestamp != time.Unix(0, 0).UTC() {
 			t.Fatalf("%q: result=%+v err=%v", text, result, err)
 		}
 		for n := range len(wire) {

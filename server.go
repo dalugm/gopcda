@@ -117,10 +117,10 @@ func validateGroup(name string, updateRate time.Duration, deadband float32) erro
 	return nil
 }
 
-// GetServerStatus queries status with a per-call deadline/cancellation.
-func (s *Server) GetServerStatus(ctx context.Context) (*ServerStatus, error) {
+// Status queries the current status of the connected OPC DA server.
+func (s *Server) Status(ctx context.Context) (*ServerStatus, error) {
 	return serverCall(ctx, s, func(ctx context.Context, c connection) (*ServerStatus, error) {
-		return c.getServerStatus(ctx)
+		return c.status(ctx)
 	})
 }
 
@@ -167,18 +167,34 @@ func (s *Server) operationError(ctx context.Context, validationErr error) error 
 	return validationErr
 }
 
-// Close cancels pending group calls and releases groups, activated server
-// references, ping sets and RPC connections. It reports cleanup errors and is
-// idempotent. Use a fresh context with a timeout for cleanup if the operation's
-// context has been canceled. If ctx is canceled or expires, Close returns its error
-// while local connection teardown continues after in-flight operations unwind.
-// Remote cleanup may be incomplete; subsequent calls return the original result
-// without retrying.
-func (s *Server) Close(ctx context.Context) error {
+// Close releases the session using a fresh 10-second cleanup context.
+// It returns cleanup errors. Use CloseContext to control the deadline.
+func (s *Server) Close() error {
+	ctx, cancel := cleanupContext()
+	defer cancel()
+	return s.CloseContext(ctx)
+}
+
+// CloseContext cancels pending operations and releases groups, server
+// references, ping sets and RPC connections. Close and CloseContext share a
+// single cleanup attempt. Concurrent callers can stop waiting via their own
+// contexts.
+//
+// If the initiating context expires, local connection teardown continues
+// after in-flight operations unwind. Remote cleanup may be incomplete.
+// Subsequent calls return the original result without retrying.
+func (s *Server) CloseContext(ctx context.Context) error {
 	s.mu.Lock()
 	if s.closed {
 		done := s.closeDone
 		s.mu.Unlock()
+		// A completed cleanup has a definitive result, even if the caller's
+		// context has expired since then.
+		select {
+		case <-done:
+			return s.closeErr
+		default:
+		}
 		select {
 		case <-done:
 			return s.closeErr
@@ -203,6 +219,20 @@ func (s *Server) Close(ctx context.Context) error {
 	return err
 }
 
+// ServerState is the OPCSERVERSTATE code returned by IOPCServer.GetStatus.
+// Unrecognized codes retain their original numeric value.
+type ServerState uint16
+
+// Server states defined by the OPC Foundation in opcda.idl.
+const (
+	ServerRunning   ServerState = 1
+	ServerFailed    ServerState = 2
+	ServerNoConfig  ServerState = 3
+	ServerSuspended ServerState = 4
+	ServerTest      ServerState = 5
+	ServerCommFault ServerState = 6
+)
+
 // ServerStatus holds OPC DA server status information.
 type ServerStatus struct {
 	StartTime      time.Time
@@ -210,5 +240,5 @@ type ServerStatus struct {
 	LastUpdateTime time.Time
 	VendorInfo     string
 	ProductVersion string
-	State          int
+	State          ServerState
 }

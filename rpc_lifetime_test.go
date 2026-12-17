@@ -29,7 +29,7 @@ func TestServerCallsWaitForSharedConnectionWithCancellation(t *testing.T) {
 		<-entered
 		server := &Server{ctx: t.Context(), conn: c}
 		group, _ := registerTestGroup(t, server, 2)
-		if values, err := group.Read(t.Context(), SourceCache); err != nil || len(values) != 1 {
+		if values, err := group.ReadAll(t.Context(), SourceCache); err != nil || len(values) != 1 {
 			t.Errorf("independent group read: values=%v error=%v", values, err)
 		}
 
@@ -37,7 +37,7 @@ func TestServerCallsWaitForSharedConnectionWithCancellation(t *testing.T) {
 		defer cancel()
 		status := make(chan error, 1)
 		go func() {
-			_, err := c.getServerStatus(ctx)
+			_, err := c.status(ctx)
 			status <- err
 		}()
 		synctest.Wait()

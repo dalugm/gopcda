@@ -12,21 +12,21 @@ import (
 )
 
 type server interface {
-	GetServerStatus(context.Context) (*opcda.ServerStatus, error)
+	Status(context.Context) (*opcda.ServerStatus, error)
 	Capabilities(context.Context) (opcda.ServerCapabilities, error)
 	QueryOrganization(context.Context) (opcda.NamespaceOrganization, error)
-	BrowseItemIDsFiltered(context.Context, string) ([]string, error)
+	BrowseItemIDs(context.Context, string) ([]string, error)
 	BrowseBranches(context.Context, string, string) ([]string, error)
 	BrowseLeaves(context.Context, string, string) ([]string, error)
 	ItemProperties(context.Context, string) ([]opcda.ItemProperty, error)
 	ReadItem(context.Context, string) (*opcda.ReadResult, error)
-	WriteItemWithStatus(context.Context, string, any) (opcda.WriteStatus, error)
+	WriteItem(context.Context, string, any) (*opcda.WriteResult, error)
 	AddGroup(context.Context, string, time.Duration, float32) (commandGroup, error)
-	Close(context.Context) error
+	CloseContext(context.Context) error
 }
 
 type commandGroup interface {
-	AddItems(context.Context, []string) ([]*opcda.Item, error)
+	AddItems(context.Context, []string) ([]opcda.Item, error)
 	ReadItems(context.Context, []string, opcda.ReadSource) ([]opcda.ReadResult, error)
 	Remove(context.Context) error
 	RevisedUpdateRate() time.Duration
@@ -88,7 +88,7 @@ func run(
 		cleanup, done := context.WithTimeout(context.Background(), cleanupTimeout)
 		defer done()
 		closeStarted := time.Now()
-		closeErr := srv.Close(cleanup)
+		closeErr := srv.CloseContext(cleanup)
 		report(cleanup, "close", closeStarted, closeErr)
 		if closeErr != nil {
 			// A successful write stays acknowledged even if session cleanup fails.

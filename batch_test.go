@@ -179,12 +179,12 @@ func BenchmarkReadGroup1000(b *testing.B) {
 	}
 	g.syncConn = &decodedReadConn{response: response}
 	ctx := b.Context()
-	if _, err := c.readGroup(ctx, 1, true); err != nil {
+	if _, err := c.readAll(ctx, 1, true); err != nil {
 		b.Fatal(err)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		out, err := c.readGroup(ctx, 1, true)
+		out, err := c.readAll(ctx, 1, true)
 		if err != nil || len(out) != count || out[0].Value != float32(42) {
 			b.Fatalf("read %d items: %v", len(out), err)
 		}
@@ -201,7 +201,8 @@ func BenchmarkAddItemsCached1000(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		items, err := c.addItems(b.Context(), 1, ids)
-		if err != nil || len(items) != len(ids) || items[len(ids)-1].ServerHandle != len(ids) {
+		if err != nil || len(items) != len(ids) ||
+			items[len(ids)-1].ServerHandle != uint32(len(ids)) {
 			b.Fatalf("cached registration: %d items, %v", len(items), err)
 		}
 	}

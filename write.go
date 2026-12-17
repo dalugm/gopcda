@@ -22,54 +22,55 @@ const (
 	WriteClamped WriteStatus = 0x0004000e
 )
 
-// ItemWriteResult holds the outcome of one group write. Status is valid when Error is nil.
-type ItemWriteResult struct {
+// WriteResult holds the outcome of writing one item. A nil Error means the
+// server acknowledged the write. Status is valid only for acknowledged writes.
+type WriteResult struct {
 	Status WriteStatus
-	Error  error `json:"-"`
+	Error  error `json:"-"` // Per-item failure from Group.WriteItems.
 }
 
 // WriteItem synchronously writes a value to one full ItemID using a
-// temporary DA2 group. See the supported type mapping in README.
-// A nil error means the server acknowledged the write and cleanup succeeded;
-// it does not verify the physical process value. Writes are never retried.
+// temporary DA2 group. See docs/values.md for supported Go types.
+// A non-nil result means the server acknowledged the write. Check Status for
+// WriteClamped. Acknowledgement does not verify the physical process value.
+// Writes are never retried.
+//
 // Errors before the write is attempted wrap ErrWriteNotAttempted. A transport
-// failure during the write wraps ErrWriteOutcomeUnknown. Cleanup failures after
-// acknowledgement wrap ErrWriteAcknowledged. Server rejections retain their HRESULT.
-// Use WriteItemWithStatus to distinguish clamped writes.
-func (s *Server) WriteItem(ctx context.Context, id string, value any) error {
-	_, err := s.WriteItemWithStatus(ctx, id, value)
-	return err
-}
-
-// WriteItemWithStatus performs the same single write as WriteItem and returns
-// its per-item status when err is nil or matches ErrWriteAcknowledged.
-func (s *Server) WriteItemWithStatus(
-	ctx context.Context,
-	id string,
-	value any,
-) (WriteStatus, error) {
-	if err := validateItemID(id); err != nil {
-		return 0, errors.Join(ErrWriteNotAttempted, err)
+// failure during the write wraps ErrWriteOutcomeUnknown. Server rejections
+// retain their HRESULT. These failures return a nil result. If cleanup fails
+// after acknowledgement, the result is preserved and the error wraps
+// ErrWriteAcknowledged.
+func (s *Server) WriteItem(ctx context.Context, itemID string, value any) (*WriteResult, error) {
+	if err := validateItemID(itemID); err != nil {
+		return nil, errors.Join(ErrWriteNotAttempted, err)
 	}
 	v, err := writeVariant(value)
 	if err != nil {
-		return 0, errors.Join(ErrWriteNotAttempted, err)
+		return nil, errors.Join(ErrWriteNotAttempted, err)
 	}
 	dispatched := false
-	status, err := serverCall(ctx, s, func(ctx context.Context, c connection) (WriteStatus, error) {
-		dispatched = true
-		return c.writeItem(ctx, id, v)
-	})
+	result, err := serverCall(
+		ctx,
+		s,
+		func(ctx context.Context, c connection) (*WriteResult, error) {
+			dispatched = true
+			return c.writeItem(ctx, itemID, v)
+		},
+	)
 	if !dispatched {
-		return 0, errors.Join(ErrWriteNotAttempted, err)
+		return nil, errors.Join(ErrWriteNotAttempted, err)
 	}
 	if err != nil {
-		return status, fmt.Errorf("opcda: write %q: %w", id, err)
+		return result, fmt.Errorf("opcda: write %q: %w", itemID, err)
 	}
-	return status, nil
+	return result, nil
 }
 
-func (c *dcomConn) writeItem(ctx context.Context, id string, v *oaut.Variant) (WriteStatus, error) {
+func (c *dcomConn) writeItem(
+	ctx context.Context,
+	id string,
+	v *oaut.Variant,
+) (*WriteResult, error) {
 	return c.writeItemWithBind(ctx, id, v, c.bindObjectInterface)
 }
 
@@ -78,10 +79,9 @@ func (c *dcomConn) writeItemWithBind(
 	id string,
 	v *oaut.Variant,
 	bind interfaceBinder,
-) (WriteStatus, error) {
+) (*WriteResult, error) {
 	setupComplete := false
-	acknowledged := false
-	var status WriteStatus
+	var result *WriteResult
 	err := c.withSingleItem(
 		ctx,
 		id,
@@ -89,18 +89,17 @@ func (c *dcomConn) writeItemWithBind(
 		func(conn dcerpc.Conn, ipid *dcom.IPID, item *binding.ItemResult) error {
 			setupComplete = true
 			var err error
-			status, err = writeSingleValue(ctx, conn, ipid, id, item, v)
-			acknowledged = err == nil
+			result, err = writeSingleValue(ctx, conn, ipid, id, item, v)
 			return err
 		},
 	)
 	if err != nil && !setupComplete {
-		return 0, errors.Join(ErrWriteNotAttempted, err)
+		return nil, errors.Join(ErrWriteNotAttempted, err)
 	}
-	if err != nil && acknowledged {
-		return status, fmt.Errorf("%w: %w", ErrWriteAcknowledged, err)
+	if err != nil && result != nil {
+		return result, fmt.Errorf("%w: %w", ErrWriteAcknowledged, err)
 	}
-	return status, err
+	return result, err
 }
 
 func writeSingleValue(
@@ -110,9 +109,9 @@ func writeSingleValue(
 	id string,
 	item *binding.ItemResult,
 	v *oaut.Variant,
-) (WriteStatus, error) {
+) (*WriteResult, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, errors.Join(ErrWriteNotAttempted, err)
+		return nil, errors.Join(ErrWriteNotAttempted, err)
 	}
 	// AddItems access rights are hints; the Write response decides permission.
 	response := &batchWriteResponse{count: 1}
@@ -125,7 +124,7 @@ func writeSingleValue(
 		},
 		dcom.WithIPID(ipid),
 	); err != nil {
-		return 0, unknownWrite(err)
+		return nil, unknownWrite(err)
 	}
 	return response.singleResult(id)
 }

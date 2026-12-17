@@ -43,7 +43,7 @@ func (c *objectCleanupConnection) writeItem(
 	ctx context.Context,
 	id string,
 	v *oaut.Variant,
-) (WriteStatus, error) {
+) (*WriteResult, error) {
 	return c.writeItemWithBind(ctx, id, v, c.bind)
 }
 
@@ -78,6 +78,7 @@ type objectCleanupState struct {
 	removed           bool
 	writes            int
 	writeStatus       int32
+	writeErr          error
 }
 
 type objectCleanupRPC struct {
@@ -179,6 +180,9 @@ func (c *objectCleanupRPC) Invoke(
 		return ndr.Unmarshal(wire, response)
 	case *batchWriteResponse:
 		c.state.writes++
+		if c.state.writeErr != nil {
+			return c.state.writeErr
+		}
 		response.errors = []int32{c.state.writeStatus}
 	case *iopcserver.RemoveGroupResponse:
 		c.state.removed = true
@@ -311,7 +315,7 @@ func TestBrowseFilterWithoutMatchesReleasesReferences(t *testing.T) {
 			copy(pointer.Data[8:], enumStringIID.EncodeBinary())
 			state.browsePointer = pointer
 		}
-		ids, err := server.BrowseItemIDsFiltered(t.Context(), tt.filter)
+		ids, err := server.BrowseItemIDs(t.Context(), tt.filter)
 		if err != nil || len(ids) != 0 {
 			t.Fatalf("empty browse (enumerator=%t): ids=%v, err=%v", tt.withEnumerator, ids, err)
 		}
@@ -336,7 +340,7 @@ func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {
 				t.Fatalf("lost cleanup error: %v", err)
 			}
 			if result == nil || result.ItemID != "Pump.Value" || result.Value != float32(12.5) ||
-				result.Quality != 0x18 || result.SourceTimestampMs != 1000 || result.Error != nil {
+				result.Quality != 0x18 || result.SourceTimestamp != time.Unix(1, 0).UTC() || result.Error != nil {
 				t.Fatalf("lost read result: %+v", result)
 			}
 			if !state.released || !state.removed || !state.closed["remote"] ||
@@ -345,7 +349,7 @@ func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {
 			}
 			state.failure = ""
 			state.removed, state.released = false, false
-			if err := server.Close(t.Context()); err != nil {
+			if err := server.CloseContext(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			if state.removed != (failure == "remove") || state.released {
@@ -359,18 +363,61 @@ func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {
 	}
 }
 
+func TestWriteItemReturnsOnlyAcknowledgedResults(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int32
+		err    error
+	}{
+		{name: "accepted"},
+		{name: "clamped", status: int32(WriteClamped)},
+		{name: "rejected", status: -1073479674}, // OPC_E_BADRIGHTS
+		{name: "response lost", err: io.ErrUnexpectedEOF},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, state := newObjectCleanupServer(t, "")
+			state.writeStatus, state.writeErr = tt.status, tt.err
+			result, err := server.WriteItem(t.Context(), "Pump.Value", float32(1))
+			if state.writes != 1 || !state.removed || !state.released {
+				t.Fatalf(
+					"writes=%d removed=%t released=%t",
+					state.writes,
+					state.removed,
+					state.released,
+				)
+			}
+			switch {
+			case tt.err != nil:
+				if result != nil || !errors.Is(err, ErrWriteOutcomeUnknown) ||
+					!errors.Is(err, tt.err) {
+					t.Fatalf("unconfirmed write returned %+v, %v", result, err)
+				}
+			case tt.status < 0:
+				hr, ok := errors.AsType[*HRESULTError](err)
+				if result != nil || !ok || hr.ItemID != "Pump.Value" ||
+					hr.Code != uint32(tt.status) {
+					t.Fatalf("rejected write returned %+v, %v", result, err)
+				}
+			case err != nil || result == nil || result.Error != nil || result.Status != WriteStatus(tt.status):
+				t.Fatalf("acknowledged write returned %+v, %v", result, err)
+			}
+		})
+	}
+}
+
 func TestCloseReportsFailedRemovalAfterAcknowledgedWrite(t *testing.T) {
 	server, state := newObjectCleanupServer(t, "remove")
 	server.ctx, server.cancel = context.WithCancel(t.Context())
 	state.writeStatus = int32(WriteClamped)
-	status, err := server.WriteItemWithStatus(t.Context(), "Pump.Value", float32(1))
-	if status != WriteClamped || !errors.Is(err, ErrWriteAcknowledged) ||
+	result, err := server.WriteItem(t.Context(), "Pump.Value", float32(1))
+	if result == nil || result.Error != nil || result.Status != WriteClamped ||
+		!errors.Is(err, ErrWriteAcknowledged) ||
 		!errors.Is(err, state.cleanupErr) {
-		t.Fatalf("write status=%#x error=%v", status, err)
+		t.Fatalf("write result=%+v error=%v", result, err)
 	}
 	for _, wantRemoval := range []bool{true, false} {
 		state.removed, state.released = false, false
-		if err := server.Close(t.Context()); !errors.Is(err, state.cleanupErr) {
+		if err := server.CloseContext(t.Context()); !errors.Is(err, state.cleanupErr) {
 			t.Fatalf("close error = %v, want %v", err, state.cleanupErr)
 		}
 		if state.removed != wantRemoval || state.released || state.writes != 1 {
@@ -472,7 +519,7 @@ func TestEnumerationObjectLifetime(t *testing.T) {
 			p := newObjectPinger()
 			p.client = wire
 			server.conn.(*objectCleanupConnection).pinger = p
-			_, err := server.BrowseItemIDs(t.Context())
+			_, err := server.BrowseItemIDs(t.Context(), "")
 			if !errors.Is(err, state.readErr) || !state.released || !state.closed["enumerator"] {
 				t.Fatalf("err=%v state=%+v", err, state)
 			}
@@ -494,7 +541,7 @@ func TestEnumerationObjectLifetime(t *testing.T) {
 
 func TestBrowseTimeoutRequestingEnumerator(t *testing.T) {
 	server, state := newObjectCleanupServer(t, "request enumerator")
-	_, err := server.BrowseItemIDs(t.Context())
+	_, err := server.BrowseItemIDs(t.Context(), "")
 	if !errors.Is(err, context.DeadlineExceeded) ||
 		!strings.Contains(err.Error(), "request browse enumerator") ||
 		!state.released {
@@ -518,7 +565,7 @@ func TestRepeatedBrowseStartsFreshPingSets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		server, _, wire := newPingableEnumerator(t)
 		for range 2 {
-			if _, err := server.BrowseItemIDs(t.Context()); err != nil {
+			if _, err := server.BrowseItemIDs(t.Context(), ""); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(time.Minute)
@@ -556,7 +603,7 @@ func TestBrowseCleanupSurvivesPingGateTimeout(t *testing.T) {
 			}
 			return bind(ctx, iid)
 		}
-		_, err := server.BrowseItemIDs(t.Context())
+		_, err := server.BrowseItemIDs(t.Context(), "")
 		changesBeforeRelease := len(wire.changes)
 		close(unblock)
 		if !errors.Is(err, context.DeadlineExceeded) || !state.released ||
@@ -582,11 +629,11 @@ func TestCanceledBrowseWithUnconfirmedPingRequiresReconnect(t *testing.T) {
 	defer cancel()
 	wire.afterAdd = cancel
 	wire.changeErr = context.Canceled
-	_, err := server.BrowseItemIDs(call)
+	_, err := server.BrowseItemIDs(call, "")
 	if !errors.Is(err, context.Canceled) || !state.released {
 		t.Fatalf("browse=%v released=%t", err, state.released)
 	}
-	if _, err := server.GetServerStatus(t.Context()); !errors.Is(err, context.Canceled) {
+	if _, err := server.Status(t.Context()); !errors.Is(err, context.Canceled) {
 		t.Fatalf("unconfirmed registration did not invalidate the session: %v", err)
 	}
 }
@@ -598,7 +645,7 @@ func TestServerQueriesRejectForeignExporter(t *testing.T) {
 			state.queryOXID = 2
 			var err error
 			if op == "browse" {
-				_, err = server.BrowseItemIDs(t.Context())
+				_, err = server.BrowseItemIDs(t.Context(), "")
 			} else {
 				_, err = server.ItemProperties(t.Context(), "Pump.Value")
 			}

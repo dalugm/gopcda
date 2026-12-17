@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"slices"
@@ -18,6 +19,21 @@ import (
 	"github.com/oiweiwei/go-opcda/opc/sdk/comcat"
 	ienumguid "github.com/oiweiwei/go-opcda/opc/sdk/comcat/ienumguid/v0"
 )
+
+func TestServerRegistrationJSONOmitsError(t *testing.T) {
+	entry := ServerRegistration{CLSID: "class", Error: errors.New("lookup failed")}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["Error"]; ok || string(fields["CLSID"]) != `"class"` {
+		t.Fatalf("unexpected registration JSON: %s", data)
+	}
+}
 
 func TestListServersValidation(t *testing.T) {
 	for _, cfg := range []ServerConfig{{}, {Host: "host", NetworkTimeout: -time.Second}} {

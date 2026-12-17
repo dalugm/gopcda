@@ -62,9 +62,7 @@ func (g *groupRegistration) restore(ctx context.Context, c connection) error {
 		setItemResults(g.items, g.ids, err)
 	}
 	for _, item := range items {
-		if item != nil {
-			g.items[item.ItemID] = item.Error
-		}
+		g.items[item.ItemID] = item.Error
 	}
 	return nil
 }
@@ -108,11 +106,8 @@ func groupCall[T any](
 	})
 }
 
-func (g *groupRegistration) remember(items []*Item) {
+func (g *groupRegistration) remember(items []Item) {
 	for _, item := range items {
-		if item == nil {
-			continue
-		}
 		_, exists := g.items[item.ItemID]
 		if !exists {
 			if item.Error != nil {
@@ -133,13 +128,13 @@ func (g *groupRegistration) forgetItems(results map[string]error) {
 	g.ids = slices.DeleteFunc(g.ids, func(id string) bool { _, ok := g.items[id]; return !ok })
 }
 
-func (g *groupRegistration) read(
+func (g *groupRegistration) readItems(
 	ctx context.Context,
 	c connection,
 	ids []string,
 	cache bool,
 ) ([]ReadResult, error) {
-	results, err := c.read(ctx, g.id, ids, cache)
+	results, err := c.readItems(ctx, g.id, ids, cache)
 	for i := range results {
 		v := &results[i]
 		if cause := g.items[v.ItemID]; cause != nil && errors.Is(v.Error, ErrItemNotRegistered) {
