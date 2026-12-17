@@ -36,7 +36,7 @@ type ServerConfig struct {
 	AuthMode AuthMode // Defaults to AuthNTLM. Authentication never falls back to AuthAnonymous.
 	Domain   string   // Optional NTLM domain. Overrides the domain in Username.
 	Username string   // Required for AuthNTLM. Accepts username, DOMAIN\user or user@domain.
-	Password string   // Required for AuthNTLM. Omit all three credential fields for AuthAnonymous.
+	Password string   `json:"-"` // Set directly for AuthNTLM. JSON encoding and decoding ignore this field.
 	CLSID    string   // COM CLSID (e.g. "{F8582CF2-88FB-11D0-B850-00C0F0104305}")
 	ProgID   string   // Resolved through remote OPCEnum when CLSID is empty.
 	// NetworkTimeout limits TCP dialing and individual RPC network interactions,
@@ -81,11 +81,17 @@ func (c ServerConfig) validateTarget() error {
 	return nil
 }
 
+// String returns the target as username@host or just the host.
 func (c ServerConfig) String() string {
 	if c.Username == "" {
 		return c.Host
 	}
 	return fmt.Sprintf("%s@%s", c.Username, c.Host)
+}
+
+// GoString keeps the password out of %#v diagnostics.
+func (c ServerConfig) GoString() string {
+	return fmt.Sprintf("opcda.ServerConfig{Host: %q, Username: %q}", c.Host, c.Username)
 }
 
 func (c ServerConfig) validateNetworkTimeout() error {

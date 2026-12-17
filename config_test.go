@@ -2,12 +2,75 @@ package opcda
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestServerConfigFormatting(t *testing.T) {
+	cfg := ServerConfig{Host: "target", Username: "user", Password: "private-fixture"}
+	for _, v := range []any{cfg, &cfg} {
+		for _, format := range []string{"%s", "%v", "%+v"} {
+			if got := fmt.Sprintf(format, v); got != "user@target" {
+				t.Errorf("%s for %T = %q", format, v, got)
+			}
+		}
+		const want = `opcda.ServerConfig{Host: "target", Username: "user"}`
+		if got := fmt.Sprintf("%#v", v); got != want {
+			t.Errorf("%%#v for %T = %q, want %q", v, got, want)
+		}
+	}
+}
+
+func TestEmbeddedServerConfigJSON(t *testing.T) {
+	type settings struct {
+		ServerConfig
+		Site    string
+		Enabled bool
+	}
+	cfg := settings{
+		ServerConfig: ServerConfig{Host: "target", Password: "private-fixture"},
+		Site:         "A",
+		Enabled:      true,
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "private-fixture") ||
+		strings.Contains(string(data), "Password") {
+		t.Fatal("password included in JSON")
+	}
+	var got settings
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := cfg
+	want.Password = ""
+	if got != want {
+		t.Errorf(
+			"unexpected JSON round trip: host=%q site=%q enabled=%t",
+			got.Host,
+			got.Site,
+			got.Enabled,
+		)
+	}
+}
+
+func TestServerConfigIgnoresJSONPassword(t *testing.T) {
+	const input = `{"Host":"target","Password":"from-json"}`
+	cfg := ServerConfig{Password: "from-caller"}
+	if err := json.Unmarshal([]byte(input), &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "target" || cfg.Password != "from-caller" {
+		t.Fatal("expected JSON to update the host and preserve the caller's password")
+	}
+}
 
 func TestNegativeNetworkTimeoutNeverConnects(t *testing.T) {
 	cfg := ServerConfig{NetworkTimeout: -time.Second}
