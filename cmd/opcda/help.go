@@ -61,8 +61,9 @@ The results do not identify an exact OPC DA version.`,
   --organization    Print flat or hierarchical without listing items
   --branches        List immediate child branches
   --leaves          List immediate child ItemIDs
-  --filter PATTERN  Pass a quoted pattern to the server for matching
+  --filter PATTERN  Pass a nonempty, quoted pattern to the server
 
+Use mode flags without a value. Omit --filter to list all matches.
 On hierarchical servers, omit PARENT_ID for the root or use a branch ID
 exactly as printed. Put options before PARENT_ID.
 

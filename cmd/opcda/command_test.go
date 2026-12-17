@@ -169,6 +169,15 @@ func TestCommandsRejectInvalidOptionsBeforeConnecting(t *testing.T) {
 		{"watch", "--cycles", "-1", "A"},
 		{"watch", "--summary"},
 		{"browse", "--filter"},
+		{"browse", "--filter", ""},
+		{"browse", "--filter="},
+		{"browse", "--filter", "Pump.*", "--filter="},
+		{"browse", "--leaves", "--filter=", "Area1"},
+		{"browse", "--organization=false"},
+		{"browse", "--branches=false"},
+		{"browse", "--leaves=false"},
+		{"browse", "-branches=0", "--filter", "Area*"},
+		{"browse", "--leaves", "--leaves=false"},
 		{"browse", "extra"},
 		{"browse", "--filter", "Pump.*", "unexpected"},
 		{"browse", "--organization", "--filter", "Pump.*"},
@@ -202,6 +211,7 @@ func TestBrowseOneLevel(t *testing.T) {
 	}{
 		{[]string{"browse", "--branches"}, "branches", "", "", "Zone#1\n"},
 		{[]string{"browse", "--leaves"}, "leaves", "", "", "Tag[42]\n"},
+		{[]string{"browse", "-leaves=true", "-filter=Tag*", "Zone#1"}, "leaves", "Zone#1", "Tag*", "Tag[42]\n"},
 		{[]string{"browse", "--branches", "--filter", "Area*", "Zone#1"}, "branches", "Zone#1", "Area*", "Zone#1\n"},
 		{[]string{"browse", "--leaves", "--filter", "Tag*", "Zone#1"}, "leaves", "Zone#1", "Tag*", "Tag[42]\n"},
 	} {

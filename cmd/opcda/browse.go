@@ -7,32 +7,40 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
 )
 
 type browseOptions struct {
 	organization, branches, leaves bool
-	filterSet                      bool
 	filter, parent                 string
 }
 
 func (b *browseOptions) flags(f *flag.FlagSet) {
-	f.BoolVar(
-		&b.organization,
-		"organization",
-		false,
-		"print namespace organization without enumerating items",
-	)
-	f.BoolVar(&b.branches, "branches", false, "list immediate child branches")
-	f.BoolVar(&b.leaves, "leaves", false, "list immediate leaf ItemIDs")
+	// A disabled mode could silently turn a scoped query into a flat browse.
+	mode := func(dst *bool, name, usage string) {
+		f.BoolFunc(name, usage, func(value string) error {
+			if enabled, err := strconv.ParseBool(value); err != nil || !enabled {
+				return fmt.Errorf("use --%s without a value or omit it", name)
+			}
+			*dst = true
+			return nil
+		})
+	}
+	mode(&b.organization, "organization", "print namespace organization without enumerating items")
+	mode(&b.branches, "branches", "list immediate child branches")
+	mode(&b.leaves, "leaves", "list immediate leaf ItemIDs")
 	f.Func("filter", "server-specific browse filter", func(value string) error {
-		b.filter, b.filterSet = value, true
+		if value == "" {
+			return errors.New("empty pattern: omit --filter for an unfiltered browse")
+		}
+		b.filter = value
 		return nil
 	})
 }
 
 func (b *browseOptions) setParent(args []string) error {
 	switch {
-	case b.organization && (b.branches || b.leaves || b.filterSet || len(args) != 0):
+	case b.organization && (b.branches || b.leaves || b.filter != "" || len(args) != 0):
 		return errors.New("--organization must be used by itself")
 	case b.branches && b.leaves:
 		return errors.New("choose either --branches or --leaves")
