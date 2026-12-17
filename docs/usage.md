@@ -1,790 +1,474 @@
-# Usage guide
+# Go client guide
 
-[Back to README](../README.md)
+[README](../README.md) · [CLI](cli.md) · [Value types](values.md)
 
-## Connection errors
+Import `github.com/dalugm/gopcda` as `opcda`. Call `Connect` once per session
+and reuse the returned `*opcda.Server`. The library leaves configuration,
+scheduling and logging to your application.
 
-Use `errors.Is(err, context.DeadlineExceeded)` for setup timeouts and
-`errors.As` with `net.Error` for network timeouts. A deadline error can also come
-from an internal RPC deadline while the caller's context is still active; it
-does not by itself identify which timeout expired. Forwarding a setup deadline
-to an independently owned transport may also produce `context.Canceled`;
-the returned error preserves both causes, so check for a deadline first.
-An `io.EOF` during binding is a closed connection, not evidence of a timeout.
-Operation descriptions and underlying errors are preserved; do not classify
-failures by matching error strings.
+Examples follow the current branch. For a released version, use the guide
+at its tag. See the [migration table](../CHANGELOG.md#breaking-go-api-changes)
+when upgrading.
 
-`ServerConfig.NetworkTimeout` sets the limit for TCP dialing and individual RPC
-network interactions across activation, object interfaces and the object exporter.
-Zero uses `opcda.DefaultNetworkTimeout` (10 seconds); negative durations are
-invalid. For example, set `NetworkTimeout: 30 * time.Second` for slower responses.
-The setting is not a total operation budget: use contexts to bound setup and
-individual calls. Internal cleanup and keepalive deadlines are independent and
-may expire sooner. Increasing the network limit does not extend those deadlines.
+- [Connect](#connecting) · [Discover servers](#server-identification) · [Check interfaces](#server-capabilities)
+- [Browse](#browsing) · [Inspect properties](#item-properties) · [Read](#reading-one-item) · [Poll a group](#persistent-groups) · [Write](#writing-values)
+- [Handle results](#errors-and-data-quality) · [Reconnect](#automatic-reconnection) · [Close](#closing-a-session)
 
-The application owns retries of the initial `Connect`. It can retry transient
-setup failures with backoff until its task context is canceled and report
-configuration or authentication failures separately. After setup succeeds,
-`ServerConfig.AutoReconnect` enables automatic session recovery.
+## Connecting
 
-## Persistent groups
+Pass a `ServerConfig` to `opcda.Connect(ctx, cfg)`. The host must allow DCOM
+activation and access on TCP port 135 and the endpoint returned by activation.
+You can cancel the setup context as soon as `Connect` returns. The session
+stays open until you [close it](#closing-a-session). The
+[README example](../README.md#read-an-item) uses separate deadlines for
+setup and reading.
 
-Group operation errors include the operation and group name, including failures
-before an RPC is sent. They preserve causes for `errors.Is` and `errors.As`.
-Wrapping the operation error does not change partial results or per-item errors;
-inspect both when a call returns them together.
+| Setting | Default | Scope |
+| --- | --- | --- |
+| `Host` | Required | Hostname or IP for both OPCEnum and server activation |
+| `CLSID`, `ProgID` | Supply one to connect | A CLSID takes precedence |
+| `AuthMode` | `opcda.AuthNTLM` | Authentication for the session, including reconnects |
+| `NetworkTimeout` | `10s` | Each TCP dial or RPC network interaction |
+| `BatchSize` | `512` | Items per group RPC, including registration during recovery |
+| `BrowsePageSize` | `128` | Names per enumeration page |
+| `AutoReconnect` | `false` | Restore an established session after a disconnect |
 
-Use a persistent group for periodic reads and on-demand writes. Register items
-once, then reuse the group's connections and server handles:
+Zero timeout and size values select the defaults. Negative values fail
+validation. A positive size must fit in a `uint32`. The timeout for a whole
+operation comes from its context. Cleanup and keepalive have independent
+deadlines.
 
-```go
-group, err := server.AddGroup(ctx, "process", 500*time.Millisecond, 0)
-if err != nil {
-    return err
-}
-fmt.Println("Server update interval:", group.RevisedUpdateRate())
+### Authentication
 
-items, err := group.AddItems(ctx, []string{"Pump.Speed", "Tank.Level"})
-if err != nil {
-    return err
-}
-for _, item := range items {
-    if item.Error != nil {
-        return fmt.Errorf("add %s: %w", item.ItemID, item.Error)
-    }
-    fmt.Printf("%s: canonical type=0x%04X, readable=%t, writable=%t\n",
-        item.ItemID, item.CanonicalType,
-        item.AccessRights&opcda.AccessRead != 0,
-        item.AccessRights&opcda.AccessWrite != 0)
-}
+NTLM requires `Username` and `Password`, including on Windows. It uses RPC
+packet privacy. Set `Domain` separately or supply `DOMAIN\user` or
+`user@example.test` in `Username`. An explicit `Domain` takes precedence.
+The library never falls back to anonymous access.
 
-values, err := group.Read(ctx, opcda.SourceCache) // Use SourceDevice to request a device read.
-if err != nil {
-    return err
-}
-for _, value := range values {
-    if value.Error != nil {
-        return fmt.Errorf("read %s: %w", value.ItemID, value.Error)
-    }
-    if opcda.QualityIsGood(value.Quality) {
-        fmt.Println(value.ItemID, value.Value, value.SourceTimestampMs)
-    }
-}
-```
+Use `opcda.AuthAnonymous` only when the server administrator permits
+unauthenticated RPC on an isolated network. Omit `Username`, `Password`
+and `Domain`. This mode provides no signing or encryption. OPCEnum and
+the selected server can have different access policies.
 
-Repeat `Read` on your application's timer with a per-call timeout. Calls within a
-group are serialized with cancellable waiting; independent groups can operate
-concurrently. There is no FIFO guarantee between concurrent callers. Use an
-ordered application queue if write order matters.
+Set `cfg.Password` directly. Go's `encoding/json` ignores this field on
+both input and output. Formatting the configuration with `%v`, `%+v` or
+`%#v` shows the host and username and omits the password.
 
-Status queries and group creation and removal share one `IOPCServer`
-connection. These RPCs run one at a time, including temporary group creation
-and removal for single-item operations. Canceling a queued call leaves the
-active RPC running.
+### Server identification
 
-Set `cfg.BatchSize` before calling `Connect` to limit items per RPC for
-`AddItems`, `Read`, `ReadItems`, `Write`, `WriteWithResults` and `RemoveItems`.
-Zero uses `opcda.DefaultBatchSize` (512). Positive sizes must fit in the
-protocol's unsigned 32-bit item count. Choose a size your server can handle.
-For example, `cfg.BatchSize = 256` sends 600 items in three requests within
-one group. The same limit applies when restoring registrations after reconnecting.
-
-Duplicate ItemIDs and repeated `AddItems` calls reuse existing handles without another RPC.
-The library owns the registration cache; callers do not need a second one.
-Successful entries include the server's `CanonicalType` (a VARTYPE, including
-flags such as `VTArray`) and the raw `AccessRights` bitmask. Check `Item.Error`
-before using handles or metadata. Unknown type codes and access-rights bits are
-preserved. This metadata is a snapshot from registration; repeated `AddItems`
-returns the cached snapshot. Modifying a returned `Item` does not change the
-registration or the server's capabilities.
-
-`AddItems` always returns a separate entry for each requested ID, including
-duplicates. If the request fails before dispatch, each entry carries the
-failure in `Item.Error`. Use `errors.Is` or `errors.As` to inspect the cause.
-
-Some `S_FALSE` replies include a complete array of per-item HRESULTs and no
-handles or values. Group registration and reads preserve each rejection in
-that case. If the server also reports a successful item without its required
-data, the call returns an operation error and stops before the next batch.
-
-If the context is canceled between batches, the client stops before the next
-RPC and preserves completed results. For `AddItems` and `RemoveItems`, use
-`errors.Is` on the remaining item errors to check for `context.Canceled` or
-`context.DeadlineExceeded`. A later batch failure never replaces an earlier
-per-item rejection.
-
-A requested update interval must be a positive whole number of milliseconds,
-at most 4294967295ms. Fractional milliseconds are rejected instead of truncated.
-The requested interval is not guaranteed:
-inspect `RevisedUpdateRate()` and the returned timestamps. Cache polling frequency
-does not establish the device's sampling frequency.
-
-`ReadItems` reads a subset of registered items. If a later batch fails, `Read` and
-`ReadItems` return earlier observations alongside the operation error, in request
-order. Uncompleted registered items are omitted, not reported as missing or good.
-Locally detected unregistered-item errors remain in the results. Always process
-the results as well as the call error when partial observations matter.
-
-`RemoveItems(ctx, itemIDs)` removes registrations from the existing group. It
-returns a map keyed by distinct ItemID: nil means removed or already unregistered;
-an error means removal was not confirmed. Confirmed removals are excluded from
-future `Read` calls and may be registered again with `AddItems`. Per-item HRESULT
-failures retain their handles. An operation error preserves earlier confirmed
-removals but can leave remote state uncertain: close the group/session before
-reuse. Removal does not delete server points or write device values.
-
-`SetActive` changes the group's active state. `Remove(ctx)` releases a group;
-`Server.Close(ctx)` cancels in-flight group operations, including removal, and
-releases remaining groups and the activated server reference before closing the
-session. Removed groups cannot be reused, even if the server later reuses their
-handles. Persistent objects are kept alive
-through DCOM ping sets. Cleanup failures are returned, not silently retried.
-Server keepalive starts during connection setup, independently of group creation.
-A failure to establish keepalive fails the connection. By default a later
-keepalive failure is returned to the caller for explicit reconnection.
-Cancellation before a ping-set update is dispatched leaves the session usable;
-an update whose outcome is uncertain is treated as a keepalive failure.
-
-## Automatic reconnection
-
-Set `cfg.AutoReconnect = true` before calling `opcda.Connect(ctx, cfg)` to
-enable recovery after the first successful connection. Initial setup still
-returns its error directly. A terminal keepalive failure or a recognized
-disconnect triggers recovery. After in-flight calls finish and the old session
-closes, the worker immediately attempts to reconnect. If dialing or restoring
-the connection fails, it cleans up the attempt and waits five seconds before
-trying again. Closing the server interrupts this wait.
-A network timeout on a persistent RPC connection can trigger recovery even
-when the keepalive channel is healthy. Caller cancellation, an individual item
-error and Bad quality alone do not trigger recovery. If cleanup reports an
-explicit disconnect after a caller cancels, the client recovers the session
-and returns both errors to the caller.
-
-Keep using the original `*Server` and `*Group`. The worker recreates groups
-with their requested update rate, deadband and last confirmed active state.
-It registers their confirmed ItemIDs in order and uses the new server handles.
-`Group.Read` includes entries rejected during restoration with their individual
-errors. Successful entries remain readable. Use `AddItems` to retry rejected
-items or obtain current handles and metadata. Previously returned `Item`
-values describe the session in which they were obtained. A server rejection
-affecting a whole group is returned by that group's operations.
-
-An operation interrupted by disconnect returns its original results and error.
-Later calls wait for recovery within their own contexts. Waiting writes that
-expire report `ErrWriteNotAttempted`. An in-flight write with an unknown
-outcome retains `ErrWriteOutcomeUnknown` and is never replayed. `Close(ctx)`
-stops reconnect attempts and tears down the session.
-
-## Writing values
-
-Writes accept the value types below. Integers retain their exact bit width and
-precision; no conversion through floating point occurs. Add each target item to the
-group before writing:
-
-```go
-results, err := group.Write(ctx, map[string]any{
-    "Pump.Speed": float32(12.5),
-    "Tank.Level": float64(3.25),
-})
-for itemID, itemErr := range results {
-    if itemErr != nil {
-        fmt.Printf("%s: %v\n", itemID, itemErr)
-    }
-}
-if err != nil {
-    return err
-}
-```
-
-Access rights returned by `AddItems` are a server hint, not a client-side write
-authorization rule. Explicit writes use the server's current per-item HRESULT;
-cached access rights never suppress a write request.
-The presence of `AccessWrite` does not guarantee that the current account may
-write, and `CanonicalType` does not guarantee that every value can be converted.
-
-Always inspect both the result map and the call error: a nil call error does not
-mean all items succeeded. The map contains every requested ItemID.
-A returned entry with a nil error confirms
-that item was acknowledged by the server. Batch writes are not transactions:
-earlier batches may succeed before a later batch fails. Local validation failures
-are reported per item; other valid items may still be written. Preflight and local
-validation failures wrap `ErrWriteNotAttempted` and preserve the original cause.
-This is distinct from `ErrWriteOutcomeUnknown`, where an RPC may have executed.
-
-The library never retries writes automatically. A timeout or broken connection
-can leave the outcome unknown. Verify the result before deciding whether to retry.
-For occasional single-item writes, use `server.WriteItem(ctx, itemID, value)`.
-Single-item validation and setup failures also wrap `ErrWriteNotAttempted`.
-Neither method performs automatic readback or restores the previous value.
-
-Use `WriteItemWithStatus` when the distinction between `WriteOK` and
-`WriteClamped` matters. Both acknowledge the write. The returned status also
-remains valid if a subsequent cleanup failure matches `ErrWriteAcknowledged`.
-For a batch, `group.WriteWithResults(ctx, values)` returns one `ItemWriteResult`
-per ItemID. Check each result's `Error` before inspecting its `Status`, including
-when a later batch fails.
-
-## Errors and data quality
-
-Use `errors.Is` and `errors.As` instead of matching error text:
-
-```go
-var hr *opcda.HRESULTError
-if errors.As(err, &hr) {
-    fmt.Printf("%s: HRESULT 0x%08X, item %q\n", hr.Operation, hr.Code, hr.ItemID)
-}
-if errors.Is(err, opcda.ErrWriteOutcomeUnknown) {
-    // The write may have executed. Verify before retrying.
-}
-```
-
-| Error | Meaning |
+| What you know | What to do |
 | --- | --- |
-| `*HRESULTError` | Server COM result, including the operation, raw code, and item ID when known |
-| `ErrClosed` / `ErrGroupClosed` | Session or group is no longer available |
-| `ErrItemNotRegistered` | The group has no handle for the requested item |
-| `ErrWriteOutcomeUnknown` | A write was attempted but its outcome is uncertain |
-| `ErrWriteNotAttempted` | No write RPC was attempted for the item |
-| `ErrWriteAcknowledged` | A single-item write succeeded, but cleanup or CLI confirmation output failed |
+| Host and credentials | Call `opcda.ListServers(ctx, cfg)` to find registered classes. |
+| ProgID | Set `cfg.ProgID` and leave `cfg.CLSID` empty. To resolve a name separately, use `opcda.ResolveProgID(ctx, cfg, progID)`. |
+| CLSID | Set `cfg.CLSID` to activate directly. Invalid CLSIDs and failed activations return an error without trying the ProgID. |
 
-Transport errors retain their causes. Context cancellation and deadline errors
-remain available through `errors.Is`. Concurrent `Close` callers wait for the same
-cleanup, can cancel their own wait, and receive the original cleanup result.
-If the first caller's cleanup context is canceled or expires, `Close` returns its
-context error and local connection teardown continues after in-flight operations unwind.
-Remote cleanup may be incomplete. Later `Close` calls return the original result
-without restarting cleanup or replaying remote reference releases.
+Both discovery functions use OPCEnum on the target host and ignore the
+identifiers in `cfg`. Listing uses `IOPCServerList` and `IEnumGUID`.
+Resolution uses `IOPCServerList2`. If OPCEnum is unavailable, connect
+with a known CLSID.
 
-`Item.Error`, `ReadResult.Error` and `ItemWriteResult.Error` are per-item errors. These fields are
-excluded from JSON; applications should explicitly encode the error details they
-need. Successful RPC calls can still return Bad or Uncertain quality. Preserve
-quality codes and server-provided timestamps rather than treating every returned
-value as a valid measurement.
-
-Use `QualityIsGood`, `QualityIsBad`, and `QualityIsUncertain` for classification,
-and `QualityDescription` for the standard class/sub-status description. These
-helpers ignore vendor and limit bits; retain the original quality WORD for those
-details. The library returns non-Good samples unchanged. Filtering, storage,
-alerts, and connection recovery remain application decisions.
-
-The library is silent: it does not initialize a logger, read logging environment
-variables, or write to stdout/stderr. Logging and reconnection policy belong to the
-calling application.
-
-## Other operations
-
-- `server.GetServerStatus(ctx)` queries server status with a per-call deadline.
-- `server.Capabilities(ctx)` checks [four interfaces](#server-capabilities) on the activated server object.
-- `server.QueryOrganization(ctx)` reports `flat` or `hierarchical` without enumerating items.
-- `server.BrowseItemIDs(ctx)` returns sorted, unique ItemIDs from a flat browse.
-- `server.BrowseItemIDsFiltered(ctx, filter)` passes a vendor-specific filter to the server. An empty filter browses all items.
-- `server.BrowseBranches(ctx, parent, filter)` returns full IDs of immediate child branches. Use an empty parent for the root, or pass a previously returned branch ID.
-- `server.BrowseLeaves(ctx, parent, filter)` returns full ItemIDs of immediate leaves. Both hierarchical methods return sorted, unique results. An empty filter selects all children of the requested kind.
-- `server.ReadItem(ctx, itemID)` performs one synchronous device read using a temporary group.
-- `server.ItemProperties(ctx, itemID)` reads advertised properties without creating a group.
+`ListServers` queries DA 1.0, 2.0 and 3.0 categories without activating
+the registered servers. Results are deduplicated and sorted by CLSID.
+`RegisteredVersions` lists matching categories in ascending order.
+Check each `ServerRegistration.Error` before using `ProgID` or `Description`.
+A class lookup failure still leaves its CLSID and categories available.
+A completed list can accompany a cleanup error.
 
 ### Server capabilities
 
-`Capabilities` sends one `RemQueryInterface` request for all four interfaces
-and releases the references it acquires. It caches the result for the current
-session. After a reconnect, the next call queries the new server object.
-`Connect` and other operations never trigger this check automatically.
+gopcda uses selected OPC DA 2.05a interfaces for browsing and synchronous
+I/O. It does not support subscriptions, asynchronous I/O or enumeration
+across object exporters.
 
-| `ServerCapabilities` field | CLI JSON key | Defined in |
-| --- | --- | --- |
-| `BrowseAddressSpace` | `IOPCBrowseServerAddressSpace` | DA 1.0 and 2.0 |
-| `ItemProperties` | `IOPCItemProperties` | DA 2.0 |
-| `Browse` | `IOPCBrowse` | DA 3.0 |
-| `ItemIO` | `IOPCItemIO` | DA 3.0 |
+`server.Status(ctx)` reports vendor, product version, timestamps and server
+state. Compare `status.State` with `opcda.ServerRunning` (1), `ServerFailed`
+(2), `ServerNoConfig` (3), `ServerSuspended` (4), `ServerTest` (5) or
+`ServerCommFault` (6). These follow the OPC Foundation's
+[OPCSERVERSTATE definition](https://github.com/OPCF-Members/UA-.NET-Legacy/blob/master/SampleApplications/Include/opcda.idl#L84-L92).
+Unknown codes retain their numeric value.
 
-Check the returned error first. Only a per-interface `E_NOINTERFACE` means
-that an interface is unavailable. A failed query or cleanup returns an
-error and leaves the result uncached. Interface availability alone cannot
-establish an exact DA revision, group capabilities or item access rights.
+`server.Capabilities(ctx)` probes four interfaces on the activated object
+in one `RemQueryInterface` call and releases the references. It creates
+no groups and accesses no items. `Connect` skips this probe. Successful
+results are cached until the session is replaced.
 
-A server can expose interfaces from several DA versions. For example,
-if `Browse` is true and `BrowseAddressSpace` is false, the server exposes
-the DA 3.0 browsing interface but gopcda cannot browse it yet. See the
-[supported operations](../README.md#opc-da-support).
+| `ServerCapabilities` field | COM interface | DA version | Client use |
+| --- | --- | --- | --- |
+| `BrowseAddressSpace` | `IOPCBrowseServerAddressSpace` | 1.0 and 2.0 | Browsing |
+| `ItemProperties` | `IOPCItemProperties` | 2.0 | Property queries |
+| `Browse` | `IOPCBrowse` | 3.0 | Detection only |
+| `ItemIO` | `IOPCItemIO` | 3.0 | Detection only |
 
-### Browsing and item results
+Check the returned error first. A false field on a successful probe means
+`E_NOINTERFACE`. A failed query or cleanup leaves the result uncached.
+These flags cannot establish an exact DA revision, group support or item
+permissions. Group I/O uses `IOPCSyncIO` on servers that expose it, including
+[compatible DA 3.0 servers](https://www.advosol.com/OpcSpecs/OPCDA3.00.pdf#page=22).
 
-Set `cfg.BrowsePageSize` before calling `Connect` to control how many names
-each `IEnumString.Next` call requests. Zero uses `opcda.DefaultBrowsePageSize`
-(128). Positive sizes must fit in an unsigned 32-bit count. This setting is
-independent of `BatchSize` and applies to flat, branch and leaf enumeration.
-The client collects all matches across pages. Smaller pages may still require
-the server to search the entire address space.
+## Browsing
 
-Browse calls tolerate overlapping pages. Three consecutive full pages
-without a new ID stop enumeration with an error and discard the partial list.
-Any new ID resets this counter. The final partial page can contain only duplicates.
+If you know the full ItemID, [read it directly](#reading-one-item).
+The client preserves server-specific suffixes such as `.VALUE`. ItemIDs
+must be nonempty valid UTF-8 without NUL.
 
-If a browse position change loses its reply, the move may still execute on
-the server. The call returns both `ErrBrowsePositionUnknown` and the RPC cause
-through `errors.Is`. Further enumeration on that session returns
-`ErrBrowsePositionUnknown`. Open a new session to resume browsing. Existing
-groups, reads, writes and organization queries use independent operations.
-
-`ReadItem` and `ItemProperties` return completed results alongside any subsequent
-cleanup error. Inspect a non-nil result before returning or logging the error;
-keep the original quality/timestamp and check each property's `Error` before using
-its value. For properties, a non-nil empty slice means the query completed and
-the server advertised no properties. A failed read returns a nil result.
-The CLI prints completed results even when cleanup fails, then reports the error
-and exits with a nonzero status.
-
-Browse results and value ItemIDs depend on the server. Some servers require a
-property suffix such as `.VALUE`; the library does not append or infer suffixes.
-
-## Authentication
-
-Set `ServerConfig.Host` to a hostname or IP address for all connections,
-including OPCEnum queries. Select one authentication mode for the entire
-session. Reconnection uses the same mode and credentials.
-
-| Go `AuthMode` | CLI `OPCDA_AUTH` | Credentials and RPC protection |
-| --- | --- | --- |
-| `opcda.AuthNTLM` (default) | `ntlm` (default) | Username and password required, optional domain. Uses packet privacy. |
-| `opcda.AuthAnonymous` | `anonymous` | Omit username, password and domain. No authentication, signing or encryption. |
-
-`AuthNTLM` accepts `Username` in the form `user`, `DOMAIN\user` or `user@example.test`.
-An explicit `Domain` overrides the domain in `Username`. The CLI reads these
-values from `OPCDA_USERNAME`, `OPCDA_PASSWORD` and `OPCDA_DOMAIN` on all
-platforms. Missing credentials and failed authentication never trigger a
-change of mode.
-
-Use anonymous RPC only on trusted, isolated networks where the administrator
-explicitly permits it. OPCEnum and the selected server may have different
-access policies. Supplying any credentials in anonymous mode is an error.
-For example, discovery without credentials in a fresh PowerShell session
-uses the following settings.
-
-```powershell
-$env:OPCDA_HOST = "192.0.2.10"
-$env:OPCDA_AUTH = "anonymous"
-.\opcda.exe servers
-```
-
-Set `$env:OPCDA_AUTH = "ntlm"` before supplying credentials for another
-connection. The Go equivalent for anonymous discovery is
-`opcda.ListServers(ctx, opcda.ServerConfig{Host: host, AuthMode: opcda.AuthAnonymous})`.
-
-## Server identification
-
-With the host and authentication configured, call `opcda.ListServers(ctx, cfg)`
-to obtain a slice of `opcda.ServerRegistration` values. This operation
-ignores `cfg.CLSID` and `cfg.ProgID`. It asks OPCEnum for DA 1.0, 2.0 and
-3.0 registrations, deduplicates them by CLSID and sorts them by CLSID.
-`RegisteredVersions` contains every matching DA category in ascending order,
-for example `[]string{"2.0", "3.0"}`.
-Check each registration's `Error` before using its `ProgID` or `Description`.
-A failure to retrieve details for one class preserves its CLSID, registered
-versions and the other registrations. A cleanup error can accompany a
-completed list.
-
-Discovery requires OPCEnum's `IOPCServerList` and `IEnumGUID` interfaces.
-Registration alone does not confirm that a server is running, accessible
-or supports a particular interface. Discovery does not activate the DA
-servers or browse their address spaces.
-
-Provide `CLSID` for direct activation, or leave it empty and set `ProgID`:
-
-```go
-cfg := opcda.ServerConfig{
-    Host: "192.0.2.10",
-    Domain: "YOUR_DOMAIN",
-    Username: "YOUR_USER",
-    Password: "YOUR_PASSWORD",
-    ProgID: "Vendor.Server.1",
-}
-server, err := opcda.Connect(ctx, cfg)
-```
-
-When both are set, `CLSID` takes precedence and OPCEnum is not contacted.
-An invalid CLSID or a failed activation returns an error without trying
-the ProgID. Clear `OPCDA_CLSID` before switching the CLI to a ProgID.
-To resolve a name without connecting to the OPC DA server, use
-`opcda.ResolveProgID(ctx, cfg, "Vendor.Server.1")`. Resolution uses the target
-machine's OPCEnum service and returns a CLSID string. It does not consult the
-client's local registry. If OPCEnum is unavailable or access is denied, supply
-an independently verified CLSID to connect directly.
-
-## Value types
-
-| Go type | COM VARIANT type |
+| Call | Scope |
 | --- | --- |
-| `bool` | `VT_BOOL` |
-| `int8`, `int16`, `int32`, `int64` | `VT_I1`, `VT_I2`, `VT_I4`, `VT_I8` |
-| `uint8`, `uint16`, `uint32`, `uint64` | `VT_UI1`, `VT_UI2`, `VT_UI4`, `VT_UI8` |
-| `float32`, `float64` | `VT_R4`, `VT_R8` |
-| `string` | `VT_BSTR` |
-| `time.Time` | `VT_DATE` |
-| `opcda.Currency` | `VT_CY`, signed integer in units of 1/10000 |
-| `opcda.Decimal` | `VT_DECIMAL`, exact 96-bit coefficient, scale 0..28 and sign |
-| `opcda.ErrorCode` | `VT_ERROR`, a data value, not an operation error |
-| `opcda.Variant{Type: opcda.VTEmpty}` / `{Type: opcda.VTNull}` | Explicit `VT_EMPTY` / `VT_NULL` writes |
-| `opcda.Variant{Type: opcda.VTInt, Value: int32(n)}` / `{Type: opcda.VTUint, Value: uint32(n)}` | Explicit `VT_INT` / `VT_UINT` writes |
-| `opcda.Array` | `VT_ARRAY` with element type, bounds and flat values |
-| `opcda.Variant{Type: baseType \| opcda.VTByRef, Value: value}` | `VT_BYREF` wrapper |
+| `server.QueryOrganization(ctx)` | Returns `opcda.NamespaceFlat` or `opcda.NamespaceHierarchical` without enumeration. |
+| `server.BrowseBranches(ctx, parent, filter)` | Immediate child branches on a hierarchical server. |
+| `server.BrowseLeaves(ctx, parent, filter)` | Immediate leaf ItemIDs on a hierarchical server. |
+| `server.BrowseItemIDs(ctx, filter)` | Flat search across the address space. An empty filter requests every item. |
 
-These types are supported by single-item and persistent-group reads and writes.
-Strings must be valid UTF-8 and are encoded as UTF-16, including embedded NULs.
-An empty Go string writes an empty BSTR. Floats must be finite. Writes reject
-`int`, `uint`, pointers, slices, and other types; convert to an explicit supported
-type first. The server still decides whether a value can be written or converted
-to a point's canonical type, and reports failures through per-item HRESULTs.
+Use `""` as the root parent or pass a returned branch ID unchanged.
+An empty filter matches all entries in the requested scope. The server
+defines filter syntax and cost. Hierarchical browsing resolves each distinct
+child name with `GetItemID`. Prefer a known parent on large servers.
 
-DATE is read and written at millisecond precision, in years 100..9999. It carries
-no timezone: returned `time.Time` uses UTC as a representation convention. Writes
-normalize the supplied time to UTC; callers must apply any server-specific wall
-clock convention themselves. Currency and decimal JSON values are exact decimal
-strings, not floating-point approximations. `ErrorCode` does not implement
-`error`; inspect the operation/per-item error and quality separately.
+Enumeration returns sorted, unique, fully qualified IDs. `BrowsePageSize`
+limits each `IEnumString.Next` call. The client collects all pages, and a
+small page size can still require a full server-side search. Three consecutive
+full pages without a new ID stop enumeration with an error. A partial final
+page may contain only duplicates. A failed browse returns no partial list.
 
-Ordinary EMPTY/NULL reads both return nil; INT/UINT return int32/uint32. Within
-VARIANT arrays and BYREF values, `Variant.Type` retains the original type tag.
-BYREF is a value snapshot, not a usable pointer into the server's memory.
-`VT_VARIANT|VT_BYREF` requires a nested `Variant` value.
+If a position change loses its reply, the returned error wraps both
+`opcda.ErrBrowsePositionUnknown` and the RPC cause. Use a fresh session to
+browse again. Existing groups, reads, writes and organization queries remain
+independent.
 
-### Arrays
+### Item properties
 
-`Array.Bounds` uses SAFEARRAY wire order: the rightmost, fastest-changing dimension
-comes first. `Values` is flattened in that order. Lower bounds need not be zero.
-The number of values must equal the product of the dimension counts. For example:
+`server.ItemProperties(ctx, id)` queries and reads advertised properties
+through `IOPCItemProperties` without creating a group. A non-nil empty
+slice means the server advertised none. Inspect each `ItemProperty.Error`
+before using its value. A completed result can accompany a cleanup error.
+
+| Property ID | Meaning |
+| --- | --- |
+| 1 | Canonical VARTYPE of the point, interpreted using the [type table](values.md#type-mapping) |
+| 3 | Quality word |
+| 5 | Server-advertised access rights |
+| 100 | Engineering units |
+| 101 (`opcda.PropertyItemDescription`) | Optional description in `Value`. `Name` labels the property itself. |
+| 102, 103 | High and low engineering limits |
+
+A missing property, an empty description and a failed property read are
+distinct outcomes. See [CLI property output](cli.md#properties) for examples.
+
+## Reading one item
+
+`server.ReadItem(ctx, id)` creates a temporary group, reads the device,
+then removes the group. A failed read returns a nil result. If the read
+completed before cleanup failed, preserve both the non-nil result and the
+error. Check [quality](#errors-and-data-quality) before using the sample.
+
+See the [complete Go program](../README.md#read-an-item) for a single
+device read with quality checks and session cleanup.
+
+## Persistent groups
+
+For repeated reads, create a group once, register the ItemIDs and reuse
+the group. The server can revise the requested update rate. Your polling
+interval controls when your application reads the group. A cache read
+can return the same sample several times.
+
+### Registration and polling
+
+This program reads the server cache once per second until you press Ctrl+C.
+It reports rejected ItemIDs and continues with the accepted ones. Each
+read has its own deadline. If a later batch fails, the program prints
+the results it received before returning the call error.
+
+Use the same [NTLM settings](cli.md#connection-settings) as the
+[single read](../README.md#read-an-item). Save this as `poll.go` outside
+the repository and run it from the repository root with your own ItemIDs.
+
+```sh
+go run /path/to/poll.go 'Pump.Speed' 'Tank.Level'
+```
 
 ```go
-value := opcda.Array{
-    ElementType: opcda.VTR8,
-    Bounds: []opcda.ArrayBound{{Lower: -1, Count: 3}},
-    Values: []any{float64(1.5), float64(2.5), float64(3.5)},
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	opcda "github.com/dalugm/gopcda"
+)
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: poll ITEM_ID...")
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	err := run(ctx, os.Args[1:])
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 }
-err := server.WriteItem(ctx, "Pump.History", value)
+
+func run(ctx context.Context, ids []string) error {
+	setup, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	server, err := opcda.Connect(setup, opcda.ServerConfig{
+		Host:     os.Getenv("OPCDA_HOST"),
+		CLSID:    os.Getenv("OPCDA_CLSID"),
+		ProgID:   os.Getenv("OPCDA_PROGID"),
+		Domain:   os.Getenv("OPCDA_DOMAIN"),
+		Username: os.Getenv("OPCDA_USERNAME"),
+		Password: os.Getenv("OPCDA_PASSWORD"),
+	})
+	if err != nil {
+		return err
+	}
+
+	group, err := server.AddGroup(setup, "", time.Second, 0)
+	if err != nil {
+		return errors.Join(err, server.Close())
+	}
+	fmt.Fprintln(os.Stderr, "Server update interval", group.RevisedUpdateRate())
+
+	items, err := group.AddItems(setup, ids)
+	cancel()
+	accepted := 0
+	for _, item := range items {
+		if item.Error != nil {
+			fmt.Fprintln(os.Stderr, item.ItemID, item.Error)
+			continue
+		}
+		accepted++
+	}
+	if err == nil && accepted == 0 {
+		err = errors.New("no items registered")
+	}
+	if err == nil {
+		err = poll(ctx, group)
+	}
+	return errors.Join(err, server.Close())
+}
+
+func poll(ctx context.Context, group *opcda.Group) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+
+		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		results, err := group.ReadAll(readCtx, opcda.SourceCache)
+		cancel()
+		for _, r := range results {
+			switch {
+			case r.Error != nil:
+				fmt.Fprintln(os.Stderr, r.ItemID, r.Error)
+			case !r.Quality.IsGood():
+				fmt.Fprintln(os.Stderr, r.ItemID, r.Quality.Description())
+			default:
+				fmt.Println(r.ItemID, r.Value, r.SourceTimestamp)
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				return nil
+			}
+			return err
+		}
+	}
+}
 ```
 
-Supported element types are integers, floats, BOOL, BSTR, CY, DATE, ERROR and
-VARIANT. Use `ElementType: opcda.VTVariant` and `Variant` elements for mixed values or DECIMAL:
-MS-OAUT does not permit a native DECIMAL SAFEARRAY. Nested arrays are represented
-inside VARIANT elements. Nil bounds and nil values together denote a null array;
-a dimension with count zero denotes an empty array. Limits are 32 dimensions,
-1,048,576 elements per array and 32 VARIANT levels, including the outermost
-value. A `VT_VARIANT | VT_BYREF` target and each VARIANT array element count as
-one further level. Typed array elements and scalar BYREF pointers stay at the
-current level. COM objects and custom records
-are not exposed or written: known payloads are consumed and reported as per-item
-unsupported-value errors, preserving valid siblings and server HRESULTs.
-Malformed or unknown wire encodings can fail the containing RPC.
+`server.Close()` releases the group when polling stops. To keep the session
+open for other work, [remove just the group](#removing-items-and-groups).
 
-Some servers use the same nonzero pointer marker for multiple BSTR or VARIANT
-elements. If the NDR decoder aliases those elements, gopcda fails the read
-to avoid returning incorrect values.
+### Group and item settings
+
+`AddGroup` creates an active group. Request a whole number of milliseconds
+from 1 through 4,294,967,295 and a deadband percentage from 0 through 100.
+`RevisedUpdateRate` reports the period the server accepted.
+
+`AddItems` returns `[]opcda.Item` in request order, including duplicates and
+items canceled before dispatch. Each entry is a snapshot. Repeated IDs reuse
+the registration and cached metadata. The `uint32` client and server handles
+belong to the current session. For a successful registration, inspect
+`CanonicalType` for the [VARTYPE](values.md#type-mapping) and test
+`item.AccessRights & opcda.AccessWrite != 0` for advertised write access.
+The server decides permissions on each operation.
+
+| Call | Result order |
+| --- | --- |
+| `group.ReadAll(ctx, source)` | All registered items in registration order |
+| `group.ReadItems(ctx, ids, source)` | Requested IDs in input order, including duplicates. A nil or empty selection requests nothing. |
+
+Choose `opcda.SourceCache` or `opcda.SourceDevice` explicitly. Both methods
+return `[]opcda.ReadResult`. On partial failure, uncompleted registered items
+are absent. Local `ErrItemNotRegistered` results remain. Match results by
+`ItemID` when an operation fails.
+
+### Batching and concurrency
+
+`BatchSize` limits items per RPC for registration, reading, writing and
+removal. One group can be larger. At the default size, 1,000 registered
+items require two read requests of 512 and 488 items.
+
+Calls within a group wait for one another and respect cancellation.
+Independent groups can read concurrently. Concurrent calls have no FIFO
+guarantee. Queue writes in the application when order matters. Status
+queries and group creation and removal share a serialized `IOPCServer`
+connection, including temporary groups.
+
+### Removing items and groups
+
+- `group.SetActive(ctx, active)` changes the active state while preserving
+  update rate and deadband.
+- `group.RemoveItems(ctx, ids)` returns one error per distinct ID. A nil
+  entry means removed or already unregistered. Rejections retain their
+  registrations. A call error preserves confirmed removals but can leave
+  remote state uncertain. Retire that group or session before reuse.
+- `group.Remove(ctx)` releases the group. A removed group stays invalid
+  even if the server reuses its handle. Removing registrations or groups
+  leaves server points and device values untouched.
+
+## Writing values
+
+Use `server.WriteItem(ctx, id, value)` for one occasional write. It uses a
+temporary group. A non-nil `*opcda.WriteResult` means the server acknowledged
+the write, even if a later cleanup step failed. A nil result means you need
+to inspect the error to determine the outcome.
+
+For repeated writes, register targets once and call `group.WriteItems(ctx, values)`.
+Only the supplied ItemIDs are targeted. A nil or empty map sends no write RPC.
+Use [explicit Go types](values.md#choosing-a-write-type). The server can accept
+some values and reject others in the same call. The following example assumes
+a group containing both test items. It preserves each outcome for its caller.
 
 ```go
-amount := opcda.Decimal{Lo: 12345, Scale: 2} // 123.45, without float rounding
-reference := opcda.Variant{Type: opcda.VTI4 | opcda.VTByRef, Value: int32(42)}
-```
-
-## Command-line tool
-
-Use `help` to list commands and connection settings. Both forms of command
-help work without configuration or a server connection.
-
-```sh
-go run ./cmd/opcda help
-go run ./cmd/opcda help browse
-go run ./cmd/opcda browse --help
-```
-
-Configure the connection before running the following commands from a checkout.
-
-```sh
-export OPCDA_HOST=192.0.2.10
-export OPCDA_AUTH=ntlm
-export OPCDA_DOMAIN=YOUR_DOMAIN  # Optional
-export OPCDA_USERNAME=YOUR_USER
-# Set OPCDA_PASSWORD securely in your local environment.
-
-go run ./cmd/opcda servers
-export OPCDA_CLSID=YOUR_SERVER_CLSID
-go run ./cmd/opcda status
-go run ./cmd/opcda capabilities
-go run ./cmd/opcda browse
-go run ./cmd/opcda browse --organization
-go run ./cmd/opcda browse --filter 'Pump.*'
-go run ./cmd/opcda browse --branches
-go run ./cmd/opcda browse --branches 'Area1'
-go run ./cmd/opcda browse --leaves --filter 'Pump*' 'Area1'
-go run ./cmd/opcda read "Pump.Speed"
-go run ./cmd/opcda read --source cache "Pump.Speed" "Pump.Enabled"
-go run ./cmd/opcda watch "Pump.Speed"
-go run ./cmd/opcda watch --interval 500ms --cycles 10 "Pump.Speed" "Pump.Enabled"
-go run ./cmd/opcda watch --source device --cycles 5 "Pump.Speed"
-go run ./cmd/opcda properties "Pump.Speed"
-go run ./cmd/opcda write "Pump.Speed" 12.5 float32
-go run ./cmd/opcda write "Pump.Enabled" true bool
-go run ./cmd/opcda write "Counter.Total" 18446744073709551615 uint64
-go run ./cmd/opcda write "Batch.Name" "Batch A" string
-go run ./cmd/opcda write "Batch.Timestamp" "2026-09-15T10:00:00Z" date
-go run ./cmd/opcda write "Batch.Amount" "123.4500" currency
-go run ./cmd/opcda write "Batch.PreciseAmount" "123.456789" decimal
-```
-
-`capabilities` prints a boolean for each of the [four server interfaces](#server-capabilities).
-`availableInterfacesByVersion` groups the positive results using the
-[OPC DA interface table](https://www.advosol.com/OpcSpecs/OPCDA3.00.pdf#page=22).
-The shared browsing interface appears under both 1.0 and 2.0. An empty
-array means none of the interfaces checked for that version were available.
-The version groups use the same probe results and require no OPCEnum lookup
-when connecting by CLSID.
-
-```json
-{
-  "IOPCBrowseServerAddressSpace": true,
-  "IOPCItemProperties": true,
-  "IOPCBrowse": false,
-  "IOPCItemIO": false,
-  "availableInterfacesByVersion": {
-    "1.0": ["IOPCBrowseServerAddressSpace"],
-    "2.0": ["IOPCBrowseServerAddressSpace", "IOPCItemProperties"],
-    "3.0": []
-  }
+func writeSetpoints(ctx context.Context, group *opcda.Group) (map[string]opcda.WriteResult, error) {
+	results, err := group.WriteItems(ctx, map[string]any{
+		"Test.Speed": float32(12.5),
+		"Test.Level": float64(3.25),
+	})
+	for id, r := range results {
+		switch {
+		case errors.Is(r.Error, opcda.ErrWriteOutcomeUnknown):
+			fmt.Println(id, "verify the value before retrying")
+		case r.Error != nil:
+			fmt.Println(id, r.Error)
+		case r.Status == opcda.WriteClamped:
+			fmt.Println(id, "server limited the output")
+		}
+	}
+	return results, err
 }
 ```
 
-The command does not determine the exact DA revision of the server.
-It creates no group, enumerates no items and performs no item reads or writes.
-The result does not change which interfaces other commands use.
+Check the result map even when the call error is nil. Each requested ID has
+an entry even after a call error. For an arbitrary key use `r, ok := results[id]`
+and check `ok` before `r.Error`. A missing key yields the zero value, which
+looks like an ordinary acknowledgement.
 
-`browse --organization` queries the address space organization without
-enumerating ItemIDs. It prints `flat` or `hierarchical`. A subsequent
-`browse` still requests a flat enumeration. `browse --filter` passes its
-pattern to the server, which determines the matching syntax and the cost of
-the search. Quote patterns so the shell passes them through.
+| Outcome | How to recognize it |
+| --- | --- |
+| Acknowledged | A non-nil single result or a present group entry with nil `Error`. `WriteOK` is ordinary success. `WriteClamped` means the server limited the output. |
+| Acknowledged before cleanup failed | Single result plus an error matching `ErrWriteAcknowledged`. |
+| Unsent | `ErrWriteNotAttempted`, including registration, validation or pre-dispatch failures. Other items may still have been sent. |
+| Unconfirmed | `ErrWriteOutcomeUnknown`. The write may have executed. Verify the value before deciding whether to retry. |
+| Rejected | A write HRESULT failure. Inspect `*opcda.HRESULTError` after checking the outcome errors above. |
 
-On a hierarchical server, use `--branches` or `--leaves` to browse just
-the immediate children of one branch. Put flags before the optional parent
-ID. Use an ID from `--branches` exactly as printed, or omit it for the root.
-Passing an explicit empty parent, such as an empty shell variable, is an error.
-Both commands check the organization themselves and return an error on a flat
-server before requesting an enumeration. Each distinct matching child name
-requires one `GetItemID` call to resolve its full ID. Use a narrow parent
-and filter when a level has many children.
+**The client never replays writes.** Acknowledgement confirms the server
+accepted the request. Neither method verifies the physical value, reads it
+back automatically or restores a previous value.
 
-Set `OPCDA_BROWSE_PAGE_SIZE` to a positive integer to override the default of
-128 names per page. For example, to request up to 64 names at a time, use
+## Errors and data quality
 
-```sh
-OPCDA_BROWSE_PAGE_SIZE=64 go run ./cmd/opcda browse --leaves 'Area1'
-```
+Check the operation error **and** each result's `Error`. A successful RPC
+can contain per-item failures. On cancellation between batches, completed
+results keep their original outcomes. Pending additions and removals preserve
+the cancellation cause. When `S_FALSE` supplies only per-item errors, the
+client preserves rejections. An item reported as successful still needs
+its handle or value.
 
-`read` defaults to `--source device`. A single ItemID produces a JSON object.
-Multiple ItemIDs are registered in one group and produce a JSON array in input
-order. Failed items have an `error` field and cause a nonzero exit status.
-For server HRESULT failures, both read and property rows include the operation
-reported by the library and a hexadecimal code (for example, `"operation":
-"AddItems"` and `"hresult": "0xc0040007"`). Batch reads print per-item details
-to stdout and the failure count and any call-level error to stderr. If registration
-fails mid-batch, the command reports available registration outcomes and skips
-the read. If a later read batch fails, it still prints the values it received.
-Place `--source` before the ItemIDs. Use `--` before an ItemID starting with a dash.
+Use `errors.Is` for causes and `errors.AsType` for typed errors. For example,
+given a call or item error `err`, inspect the original HRESULT with
 
-`watch` registers the supplied ItemIDs once in a persistent group. It reads
-immediately, then on a timer. The defaults are `--interval 1s --cycles 20
---source cache`. Specify a positive cycle count and an interval from 1ms to
-1h in whole milliseconds. Put options before the ItemIDs. The server can
-revise the group update rate independently of the client's timer, so repeated
-cache reads can return the same timestamp.
-
-Each cycle prints one compact JSON line with the same fields as `read`.
-One ItemID produces an object and multiple ItemIDs produce an array in
-argument order. All items must register successfully. Per-item read errors
-appear in the output and cause a nonzero exit after the remaining cycles.
-An RPC failure stops the command after printing any results already received.
-
-Use `watch --summary` to print only a final report with the requested and
-revised intervals, read latency, overruns and sample counts. The report
-counts successful reads by quality in `goodSamples`, `badQualitySamples`,
-`uncertainQualitySamples` and `reservedQualitySamples`. Per-item read failures
-count only toward `failedSamples` and the first is recorded in `firstError`.
-
-`OPCDA_*` variables belong to this optional tool and the opt-in live tests,
-not the library API. Set `OPCDA_PROGID` instead of `OPCDA_CLSID` to resolve a
-server name. If both are set, CLSID takes precedence. The write type defaults
-to `float32`. CLI types are bool, int8/16/32/64, uint8/16/32/64, float32/64,
-string, date (RFC3339), currency, decimal, error (decimal or hex code),
-int/uint (explicit 32-bit VT_INT/VT_UINT), empty (`""`) and null (`null`).
-Currency/decimal inputs use plain base-10 notation without exponents. Array and
-BYREF writes are available through the Go API, not through CLI text parsing.
-
-When the server reports `OPC_S_CLAMP`, the `write` confirmation includes
-`"acknowledged": true` and `"clamped": true`. The `value` field is the requested
-value. Clamping alone yields exit status zero. A cleanup or output failure
-still yields a nonzero exit status.
-
-`read ITEM_ID` preserves the original quality WORD and explains its class and
-standard sub-status, for example:
-
-```json
-{
-  "quality": "0x00C0",
-  "qualityClass": "good",
-  "qualityDescription": "Good"
+```go
+if hr, ok := errors.AsType[*opcda.HRESULTError](err); ok {
+	fmt.Printf("%s item=%q HRESULT=0x%08X\n", hr.Operation, hr.ItemID, hr.Code)
 }
 ```
 
-`qualityClass` is `good`, `uncertain`, `bad` or `reserved`. It replaces the
-`qualityGood` boolean; scripts can test `qualityClass == "good"`, or interpret
-the raw quality code with `(code & 0xC0) == 0xC0`. Comparing the entire WORD to
-`0xC0` would miss Good samples containing other sub-status, limit or vendor bits.
-`qualityDescription` is display text, not a machine-readable status identifier.
-It does not decode vendor bits or limit bits; these remain in `quality`.
-The library still returns `ReadResult.Quality` unchanged and provides
-`QualityIsGood` / `QualityDescription` helpers.
+`ErrClosed` identifies a closed session and `ErrGroupClosed` a closed group.
+Group errors include the operation and group name. Use the wrapped causes
+for decisions. The application controls logging.
 
-`properties ITEM_ID` includes readable names for the access-rights property
-(ID 5), alongside its original numeric `value`:
+A successful read can still carry Bad or Uncertain quality. `Quality` retains
+all 16 bits, including vendor and limit bits. Use `IsGood`, `IsBad` and
+`IsUncertain` for classification and `Description` for display.
+`SourceTimestamp` is a UTC `time.Time` with 100 ns FILETIME precision.
+Use `SourceTimestamp.UnixMilli()` for Unix milliseconds. A zero FILETIME
+maps to `1601-01-01T00:00:00Z`. Check quality and freshness before acting
+on a value.
 
-```json
-{
-  "id": 5,
-  "name": "Item Access Rights",
-  "dataType": "0x0003",
-  "dataTypeName": "VT_I4 (int32)",
-  "value": 3,
-  "accessRights": ["read", "write"]
-}
-```
+Per-item `Error` fields are excluded from JSON. Applications that publish
+results should encode failures explicitly. In particular, check
+`WriteResult.Error` before reporting `Status` as an acknowledgement.
 
-Each property includes `dataTypeName` alongside the original `dataType` code.
-Names include the Automation symbol and its meaning, such as `VT_I4 (int32)` or
-`VT_BSTR (string)`. Array and reference flags are shown explicitly, for example
-`VT_BYREF | VT_ARRAY | VT_R8 (float64)`; unknown codes remain visible.
-This is the type of the property's value. For access rights, `VT_I4` describes
-the integer mask, not the point's measurement type.
+### Connection errors
 
-Property 1 contains the point's canonical VARTYPE. Its `canonicalTypeName`
-explains that code: `value: 4` means `VT_R4 (float32)`, even though the property's
-own `dataTypeName` is `VT_I2 (int16)`. Property 3 contains the quality WORD and
-adds `qualityClass` and `qualityDescription`, so `value: 192` is shown as `good`.
-Both retain the original numeric `value`. These annotations are omitted for
-failed properties or values that are not 16-bit integers; unknown type codes
-and the reserved quality class remain explicit.
+- Test `errors.Is(err, context.DeadlineExceeded)` before `context.Canceled`.
+  Forwarding a setup deadline to a transport can preserve both causes.
+- Use `errors.As` with `net.Error` to detect network timeouts. Internal RPC
+  deadlines can expire while the caller's context is still active.
+- `io.EOF` during binding indicates a closed connection. It does not identify
+  a timeout. Your application decides whether to retry initial setup.
 
-An empty `accessRights` array means neither known flag is set. Unknown bits appear
-as `unknown(0x...)`. If the property is missing, failed or not a 32-bit integer,
-the names are omitted rather than interpreted as denied access. These are
-server-advertised capabilities, not a guarantee of the current account's permissions.
+## Automatic reconnection
 
-`servers` requires `OPCDA_HOST` and uses the configured authentication and
-timeouts. It ignores both server identifiers. Its JSON output is an array
-of registrations with `progId`, `clsid`, `description` and `registeredVersions`,
-or `[]` when no DA classes are registered. If OPCEnum fails to retrieve
-details for one class, its row includes the error and the command exits
-unsuccessfully. A failure to enumerate classes is reported on stderr.
+Server keepalive starts during connection setup, even with no groups.
+If the initial DCOM ping set cannot be established, `Connect` fails.
+Canceling a ping-set update before dispatch leaves the session usable.
+An uncertain update counts as a keepalive failure.
 
-Use `status` to connect to one selected server and query its vendor,
-version and state. For example, in PowerShell with credentials already set,
-choose a CLSID from the output of the first command.
+Set `cfg.AutoReconnect = true` before `Connect` to enable recovery after
+the first successful connection. With the default setting, the application
+handles later disconnections.
 
-```powershell
-$env:OPCDA_HOST = "192.0.2.10"
-.\opcda.exe servers
-$env:OPCDA_CLSID = "YOUR_SERVER_CLSID"
-.\opcda.exe status
-```
+1. A recognized session loss, terminal keepalive failure or network failure
+   on a persistent RPC connection triggers recovery. Caller cancellation,
+   one rejected item or Bad quality alone does not trigger it. A confirmed
+   disconnect during cleanup can still trigger recovery after cancellation.
+2. The client waits for in-flight calls, closes the old session and reconnects
+   immediately. Failed attempts are cleaned up before a five-second wait.
+   `Close` interrupts the wait.
+3. Continue using the original `*opcda.Server` and `*opcda.Group`. The client
+   recreates groups with the requested update rate, deadband and last confirmed
+   active state. It registers confirmed ItemIDs in order using fresh handles.
 
-Known HRESULTs include their symbolic name and meaning in the error text.
-The library describes OPC-specific errors and uses go-msrpc for standard HRESULTs;
-unknown codes retain their hexadecimal value. The CLI adds write outcome details on
-stderr, for example:
+An interrupted call returns its observed results and error. Later calls wait
+within their own contexts. A write that expires while waiting is unsent.
+An in-flight write with an unknown outcome stays unconfirmed.
 
-```text
-opcda: write "Device.Tag": AddItems: HRESULT 0xc0040007 (OPC_E_UNKNOWNITEMID): the ItemID is not available in the server address space
-Write not attempted: item registration failed.
-```
+`ReadAll` includes items rejected during restoration with their individual
+errors. Successful registrations remain usable. Call `AddItems` again to
+retry rejected registrations or refresh handle snapshots. Rejection of an
+entire group surfaces on that group's operations.
 
-A failed AddItems registration precedes the write request. A transport failure
-during writing instead reports an unknown outcome and asks you to verify the
-value before retrying. Acknowledged writes with cleanup failures remain distinct.
-The CLI never retries a write automatically. Library callers
-should continue using `errors.As` / `errors.Is`, not parsing the error text.
+## Closing a session
 
-For `read` and `watch`, set `OPCDA_BATCH_SIZE` to a positive integer to override
-the default of 512 items per RPC. Smaller batches can require more round trips.
+`server.Close()` implements `io.Closer` and uses a fresh 10-second deadline.
+Use `server.CloseContext(ctx)` to set a different deadline. Both return
+cleanup errors. Closing cancels pending operations and releases groups,
+server references, ping sets and connections.
 
-```sh
-OPCDA_BATCH_SIZE=256 go run ./cmd/opcda watch --summary --cycles 5 Pump.Speed Pump.Enabled
-```
-
-The default command timeout is 180 seconds for connection setup and the command
-together; override it with `OPCDA_TIMEOUT=10m`. `OPCDA_NETWORK_TIMEOUT` separately
-limits TCP dialing and individual RPC network interactions (default `10s`).
-Both environment values must be positive durations. For example:
-
-```sh
-OPCDA_TIMEOUT=180s OPCDA_NETWORK_TIMEOUT=30s go run ./cmd/opcda properties "Pump.Speed"
-```
-
-On a timeout, stderr includes the phase, elapsed time for that phase, current
-phase context state and configured limits, followed by the original error:
-
-```text
-Timeout: phase=properties elapsed=10s context=active command_timeout=3m0s network_timeout=10s
-```
-
-`context=active` means the phase's caller context has not expired or been canceled;
-the timeout may originate inside the RPC or cleanup path. The configured limits
-are diagnostic context, not proof of which one fired. The CLI closes the session
-with a fresh 10-second context; its timeout is reported separately as `phase=close`.
-An operation may also perform its own internal cleanup before returning, which
-is included in that operation's elapsed time. Cancellation and EOF alone are not
-reported as timeouts.
-The tool prints results to stdout and diagnostics to stderr. Libraries embedding
-this package do not need to invoke it.
-
-## Compatibility and limitations
-
-- Scalar and array reads and writes are supported, including native `VT_UI8` as
-  `uint64`. Preserve integer types downstream to avoid floating-point precision loss.
-- DATE values use `time.Time` at millisecond precision, including property
-  timestamps. DATE contains no timezone; UTC is a representation convention.
-- COM object values and custom records are not supported.
-- DA 3.0 `IOPCBrowse` and `IOPCItemIO` support is limited to interface detection.
-- Cross-exporter enumeration, asynchronous I/O and subscriptions are not implemented.
-
-This project is under development and may still contain undiscovered issues.
-
-## Development
-
-Use the Go version in `go.mod` and golangci-lint v2 (tested with v2.16.0).
-Tests run offline by default.
-
-```sh
-just fmt    # gofumpt and goimports
-just check  # lint, race tests, and build
-just fuzz   # mutate VARIANT and SAFEARRAY inputs for 15 seconds
-```
-
-Without just:
-
-```sh
-golangci-lint fmt ./...
-golangci-lint run ./...
-go test -race ./...
-go build ./...
-go test -run='^$' -fuzz='^FuzzVariantNDR$' -fuzztime=15s -parallel=2 .
-```
-
-Ordinary tests replay the fuzz seeds. For a longer local run, increase
-`-fuzztime`. Keep a regression test for each failure after reducing it to
-the smallest useful input.
-
-The optional live test requires connection variables and a file containing exactly
-1,000 complete ItemIDs. It reads values and does not write them:
-
-```sh
-OPCDA_LIVE=1 OPCDA_ITEMS_FILE=items.txt go test -run '^TestLivePersistentRead$' -v -count=1 .
-```
-
-Keep credentials and real point lists out of commits. Source, comments, tests,
-and documentation use English. See [AGENTS.md](../AGENTS.md) for maintenance guidance.
+The first caller starts cleanup. Concurrent callers may stop waiting when
+their own contexts expire. If the initiating deadline expires, local teardown
+continues after in-flight calls unwind. Remote cleanup may remain incomplete.
+Later calls return the original result without repeating cleanup.
