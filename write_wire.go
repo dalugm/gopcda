@@ -7,7 +7,7 @@ func writeOneRequest(handle uint32, value *oaut.Variant) *batchWriteRequest {
 }
 
 func (r *batchWriteResponse) singleResult(id string) (*WriteResult, error) {
-	if err := r.check(1); err != nil {
+	if err := r.check(); err != nil {
 		return nil, err
 	}
 	result := r.result(0, id)

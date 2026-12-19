@@ -187,22 +187,21 @@ func (c *dcomConn) readLocked(
 	cache bool,
 ) ([]ReadResult, error) {
 	out := make([]ReadResult, len(ids))
-	observed := make([]bool, len(ids))
-	positions := make([]int, 0, len(ids))
 	handles := make([]uint32, 0, len(ids))
 	for i, id := range ids {
 		if v, ok := g.items[id]; ok {
-			positions = append(positions, i)
 			handles = append(handles, v.handle)
 		} else {
 			out[i] = ReadResult{ItemID: id, Error: ErrItemNotRegistered}
-			observed[i] = true
 		}
 	}
+	// Handles follow request order. Beyond the last decoded handle, only
+	// unregistered IDs have a result to preserve on failure.
+	next := 0
 	partialResults := func() []ReadResult {
-		partial := out[:0]
-		for i, result := range out {
-			if observed[i] {
+		partial := out[:next]
+		for _, result := range out[next:] {
+			if result.Error != nil {
 				partial = append(partial, result)
 			}
 		}
@@ -224,10 +223,13 @@ func (c *dcomConn) readLocked(
 			return partialResults(), err
 		}
 		missing := false
-		for i, pos := range positions[start:end] {
-			out[pos] = r.result(i, ids[pos])
-			observed[pos] = true
-			if len(r.states) == 0 && r.errors[i] >= 0 {
+		for i, code := range r.errors {
+			for out[next].Error != nil {
+				next++
+			}
+			out[next] = r.result(i, ids[next])
+			next++
+			if len(r.states) == 0 && code >= 0 {
 				missing = true
 			}
 		}
@@ -254,9 +256,9 @@ func (c *dcomConn) writeItems(
 	}
 	slices.Sort(ids)
 	result := make(map[string]WriteResult, len(values))
-	known := []string{}
-	handles := []uint32{}
-	variants := []*oaut.Variant{}
+	known := ids[:0]
+	handles := make([]uint32, 0, len(ids))
+	variants := make([]*oaut.Variant, 0, len(ids))
 	for _, id := range ids {
 		v, ok := g.items[id]
 		if !ok {
@@ -298,7 +300,7 @@ func (c *dcomConn) writeItems(
 		if err != nil {
 			err = unknownWrite(err)
 		} else {
-			err = r.check(end - start)
+			err = r.check()
 		}
 		if err != nil {
 			setItemResults(result, known[start:end], WriteResult{Error: err})

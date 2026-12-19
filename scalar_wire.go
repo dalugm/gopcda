@@ -13,10 +13,15 @@ import (
 
 type variantDepthKey struct{}
 
-func variantContext(ctx context.Context) (context.Context, error) {
+func variantContext(ctx context.Context, vt uint16) (context.Context, error) {
 	depth, _ := ctx.Value(variantDepthKey{}).(int)
 	if depth >= maxVariantLevels {
 		return nil, errVariantNesting
+	}
+	// Fixed-width scalars have no nested values or conformant dimensions.
+	switch vt {
+	case VTI1, VTUI1, VTI2, VTUI2, VTI4, VTUI4, VTI8, VTUI8, VTInt, VTUint, VTR4, VTR8, VTBool:
+		return ctx, nil
 	}
 	ctx = context.WithValue(ctx, variantDepthKey{}, depth+1)
 	// A containing SAFEARRAY's conformant dimensions do not apply to its elements.
@@ -32,12 +37,12 @@ func variantTag(vt uint16) uint32 {
 
 // marshalWriteVariant keeps nesting bounded across deferred array elements.
 func marshalWriteVariant(ctx context.Context, w ndr.Writer, v *oaut.Variant) error {
-	ctx, err := variantContext(ctx)
-	if err != nil {
-		return err
-	}
 	if v == nil {
 		return errors.New("missing VARIANT")
+	}
+	ctx, err := variantContext(ctx, v.VT)
+	if err != nil {
+		return err
 	}
 	if v.VT != VTEmpty && v.VT != VTNull && (v.VarUnion == nil || v.VarUnion.Value == nil) {
 		return errors.New("missing VARIANT payload")
@@ -91,11 +96,6 @@ func marshalByRefVariant(ctx context.Context, w ndr.Writer, v *oaut.Variant) err
 }
 
 func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) error {
-	var err error
-	ctx, err = variantContext(ctx)
-	if err != nil {
-		return err
-	}
 	*v = oaut.Variant{VarUnion: &oaut.Variant_VarUnion{}}
 	if err := r.ReadAlign(8); err != nil {
 		return err
@@ -118,6 +118,10 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 		return fmt.Errorf("VARIANT type 0x%04x disagrees with union tag 0x%x", v.VT, tag)
 	}
 	if err := r.ReadUnionAlign(8); err != nil {
+		return err
+	}
+	ctx, err := variantContext(ctx, v.VT)
+	if err != nil {
 		return err
 	}
 	// Consume known COM payloads so unsupported values fail per item, after the

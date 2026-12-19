@@ -150,11 +150,11 @@ func (r *batchWriteResponse) UnmarshalNDR(ctx context.Context, w ndr.Reader) err
 	return nil
 }
 
-func (r *batchWriteResponse) check(expected int) error {
+func (r *batchWriteResponse) check() error {
 	if r.hresult < 0 {
 		return hresultError("Write", "", r.hresult)
 	}
-	if len(r.errors) != expected {
+	if r.count == 0 || len(r.errors) != r.count {
 		return unknownWrite(errors.New("write: missing item results"))
 	}
 	return nil

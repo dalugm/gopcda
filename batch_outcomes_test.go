@@ -156,8 +156,8 @@ func TestBatchReadFailurePreservesObservedResults(t *testing.T) {
 					wantIDs = append(wantIDs, missing)
 				}
 			}
-			ids = append(ids, "missing after")
-			wantIDs = append(wantIDs, "missing after")
+			ids = append(ids, "missing after", "", "missing before")
+			wantIDs = append(wantIDs, "missing after", "", "missing before")
 
 			result, err := c.readItems(t.Context(), 1, ids, true)
 			if err == nil {
@@ -186,7 +186,7 @@ func TestBatchReadFailurePreservesObservedResults(t *testing.T) {
 				if got.ItemID != wantID {
 					t.Fatalf("result %d ItemID = %q, want %q", i, got.ItemID, wantID)
 				}
-				if strings.HasPrefix(wantID, "missing") {
+				if _, registered := g.items[wantID]; !registered {
 					if !errors.Is(got.Error, ErrItemNotRegistered) {
 						t.Fatalf("%s lost registration failure: %v", wantID, got.Error)
 					}
