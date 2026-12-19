@@ -34,7 +34,7 @@ type ItemProperty struct {
 // before using that property's Value.
 func (s *Server) ItemProperties(ctx context.Context, itemID string) ([]ItemProperty, error) {
 	if err := validateItemID(itemID); err != nil {
-		return nil, err
+		return nil, s.operationError(ctx, err)
 	}
 	result, err := serverCall(
 		ctx,

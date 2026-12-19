@@ -50,7 +50,7 @@ type ReadResult struct {
 // A non-nil result retains the observed value, quality and timestamp.
 func (s *Server) ReadItem(ctx context.Context, itemID string) (*ReadResult, error) {
 	if err := validateItemID(itemID); err != nil {
-		return nil, err
+		return nil, s.operationError(ctx, err)
 	}
 	value, err := serverCall(ctx, s, func(ctx context.Context, c connection) (*ReadResult, error) {
 		return c.readItem(ctx, itemID)

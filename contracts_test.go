@@ -12,6 +12,35 @@ import (
 	binding "github.com/oiweiwei/go-opcda/opc/opcda"
 )
 
+func TestSingleItemOperationErrorPrecedesValidation(t *testing.T) {
+	s := connectTestSessions(t, true, newRecoveryTestConn(1))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	check := func(want error) {
+		t.Helper()
+		_, read := s.ReadItem(ctx, "")
+		_, props := s.ItemProperties(ctx, "")
+		_, writeID := s.WriteItem(ctx, "", true)
+		_, writeValue := s.WriteItem(ctx, "A", nil)
+		for name, err := range map[string]error{
+			"read": read, "properties": props, "write ID": writeID, "write value": writeValue,
+		} {
+			if !errors.Is(err, want) {
+				t.Errorf("%s: got %v, want %v", name, err, want)
+			}
+		}
+		if !errors.Is(writeID, ErrWriteNotAttempted) ||
+			!errors.Is(writeValue, ErrWriteNotAttempted) {
+			t.Errorf("lost write outcome: %v, %v", writeID, writeValue)
+		}
+	}
+	check(context.Canceled)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	check(ErrClosed)
+}
+
 func TestHRESULTClassification(t *testing.T) {
 	err := hresultError("Read", "A", int32(-1))
 	var hr *HRESULTError

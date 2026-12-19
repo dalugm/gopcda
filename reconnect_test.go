@@ -421,6 +421,30 @@ func TestInvalidGroupDoesNotWaitForReconnect(t *testing.T) {
 	})
 }
 
+func TestTemporaryBrowseFailureKeepsSession(t *testing.T) {
+	for _, cause := range []error{io.EOF, io.ErrUnexpectedEOF, net.ErrClosed, syscall.ECONNRESET, context.DeadlineExceeded} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			first, state := newObjectCleanupServer(t, "")
+			state.hasMatches = true
+			state.browsePointer = groupSetupReference(t, sorfNoPing)
+			copy(state.browsePointer.Data[8:], enumStringIID.EncodeBinary())
+			state.readErr = cause
+			s := connectTestSessions(t, true, first.conn, newRecoveryTestConn(2))
+			if _, err := s.BrowseItemIDs(t.Context(), "test"); !errors.Is(err, cause) {
+				t.Fatalf("browse lost its transport error: %v", err)
+			}
+			next, err := s.recovery.admit(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer next.calls.Done()
+			if next.conn != first.conn {
+				t.Fatal("a temporary enumerator failure replaced the session")
+			}
+		})
+	}
+}
+
 func TestReconnectOnDisconnectDuringCanceledCallCleanup(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

@@ -235,7 +235,7 @@ func TestBatchWritePreflightReturnsNotAttempted(t *testing.T) {
 			case "keepalive":
 				cause = io.ErrUnexpectedEOF
 				pinger := &objectPinger{err: cause}
-				c.pingHealth.Store(pinger)
+				c.pinger.Store(pinger)
 			}
 			values := map[string]any{"A": float32(1), "B": true}
 			result, err := c.writeItems(ctx, 1, values)

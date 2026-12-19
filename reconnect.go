@@ -3,14 +3,10 @@ package opcda
 import (
 	"context"
 	"errors"
-	"io"
-	"net"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
-	"github.com/oiweiwei/go-msrpc/dcerpc"
 	rpcerrors "github.com/oiweiwei/go-msrpc/dcerpc/errors"
 	"github.com/oiweiwei/go-msrpc/msrpc/erref/hresult"
 )
@@ -121,19 +117,10 @@ func sessionCall[T any](
 	}
 	defer g.calls.Done()
 	value, err := call(ctx, g.conn)
-	if err != nil && shouldReconnect(ctx, err) {
+	if err != nil && sessionDisconnected(err) {
 		r.invalidate(g)
 	}
 	return value, err
-}
-
-func shouldReconnect(ctx context.Context, err error) bool {
-	// Cancellation can close a temporary transport. An explicit disconnect
-	// reported during independent cleanup still invalidates the session.
-	if ctx.Err() != nil {
-		return confirmedSessionLoss(err)
-	}
-	return sessionDisconnected(err)
 }
 
 // Keep the Win32 codes local. Importing erref/win32 registers a global RPC error mapper.
@@ -147,20 +134,9 @@ const (
 
 var disconnectRPCStatuses = []uint32{rpcSServerUnavailable, orInvalidOXID, orInvalidOID}
 
+// Temporary RPCs can fail without affecting the session. Only persistent
+// transports mark network failures, even when both use the same endpoint.
 func sessionDisconnected(err error) bool {
-	for _, cause := range []error{
-		io.EOF, io.ErrUnexpectedEOF, io.ErrClosedPipe, net.ErrClosed, syscall.EPIPE,
-		syscall.ECONNRESET, syscall.ECONNABORTED, syscall.ECONNREFUSED,
-		dcerpc.ErrClosed, dcerpc.ErrConnClosed, dcerpc.ErrShutdown,
-	} {
-		if errors.Is(err, cause) {
-			return true
-		}
-	}
-	return confirmedSessionLoss(err)
-}
-
-func confirmedSessionLoss(err error) bool {
 	for _, cause := range []error{
 		errPersistentTransport, errServerObjectGone,
 		rpcerrors.NCAObjectNotFound, rpcerrors.WrongBootTime, hresult.RpcEDisconnected,

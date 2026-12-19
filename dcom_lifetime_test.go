@@ -118,7 +118,7 @@ func (f closeFixture) checkClosed(t *testing.T) {
 		}
 	}
 	if len(f.conn.groups) != 0 || f.conn.rpcCtx.Err() == nil || !f.ping.closed ||
-		f.ping.lifetime.Err() == nil || f.conn.pinger != nil || f.conn.pingHealth.Load() != nil {
+		f.ping.lifetime.Err() == nil || f.conn.pinger.Load() != nil {
 		t.Error("session retained groups, a transport lifetime or a pinger after teardown")
 	}
 }

@@ -167,7 +167,7 @@ func TestKeepaliveStartupCancellationCleansConfirmedPingSet(t *testing.T) {
 		wire.lifetime = ctx
 		return wire, nil
 	})
-	if !errors.Is(err, context.Canceled) || c.pinger != nil || c.pingHealth.Load() != nil ||
+	if !errors.Is(err, context.Canceled) || c.pinger.Load() != nil ||
 		!wire.closed || wire.lifetime.Err() == nil || len(wire.changes) != 2 {
 		t.Fatalf("canceled keepalive startup leaked state: err=%v wire=%+v", err, wire)
 	}
@@ -182,7 +182,7 @@ func TestKeepaliveBindingFailureDoesNotPublishPinger(t *testing.T) {
 		t.Context(),
 		func(context.Context) (dcerpc.Conn, error) { return nil, io.EOF },
 	)
-	if !errors.Is(err, io.EOF) || c.pinger != nil || c.pingHealth.Load() != nil {
+	if !errors.Is(err, io.EOF) || c.pinger.Load() != nil {
 		t.Fatal(err)
 	}
 }
@@ -230,7 +230,7 @@ func TestRemovedGroupReleasesKeepaliveAfterCallerTimeout(t *testing.T) {
 		if err := conn.retainObject(t.Context(), group.oid, 0); err != nil {
 			t.Fatal(err)
 		}
-		p := conn.pinger
+		p := conn.pinger.Load()
 		if err := p.acquire(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +258,7 @@ func TestRemovedGroupReleasesKeepaliveAfterCallerTimeout(t *testing.T) {
 
 func TestKeepaliveFailureRejectsServerOperations(t *testing.T) {
 	c := &dcomConn{}
-	c.pingHealth.Store(&objectPinger{err: io.EOF})
+	c.pinger.Store(&objectPinger{err: io.EOF})
 	s := &Server{ctx: t.Context(), conn: c}
 	for name, call := range map[string]func() error{
 		"status":     func() error { _, err := s.Status(t.Context()); return err },
@@ -283,7 +283,7 @@ func TestGroupRemovalAfterKeepaliveFailure(t *testing.T) {
 		c := &dcomConn{serverConn: wire}
 		s := &Server{ctx: t.Context(), conn: c}
 		g, groupWire := registerTestGroup(t, s, 73)
-		c.pingHealth.Store(&objectPinger{err: io.EOF})
+		c.pinger.Store(&objectPinger{err: io.EOF})
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		if _, err := g.ReadAll(ctx, SourceCache); !errors.Is(err, io.EOF) {

@@ -78,8 +78,7 @@ func (c *dcomConn) startKeepalive(
 	loop, loopCancel := context.WithCancel(context.Background())
 	p.cancel = loopCancel
 	p.done = make(chan struct{})
-	c.pinger = p
-	c.pingHealth.Store(p)
+	c.pinger.Store(p)
 	go p.run(loop)
 	return nil
 }
@@ -100,17 +99,11 @@ func (c *dcomConn) retainObject(ctx context.Context, oid uint64, flags uint32) e
 	if flags&sorfNoPing != 0 {
 		return nil
 	}
-	p := c.objectPinger()
+	p := c.pinger.Load()
 	if p == nil {
 		return errors.New("DCOM keepalive is not initialized")
 	}
 	return p.add(ctx, oid)
-}
-
-func (c *dcomConn) objectPinger() *objectPinger {
-	c.pingMu.Lock()
-	defer c.pingMu.Unlock()
-	return c.pinger
 }
 
 func (p *objectPinger) change(ctx context.Context, add, del []uint64) error {
@@ -163,7 +156,7 @@ func (p *objectPinger) add(ctx context.Context, oid uint64) error {
 }
 
 func (c *dcomConn) releaseObject(ctx context.Context, oid uint64) error {
-	p := c.objectPinger()
+	p := c.pinger.Load()
 	if p == nil {
 		return nil
 	}
@@ -183,7 +176,7 @@ func (c *dcomConn) releaseRetiredObject(ctx context.Context, oid uint64) error {
 		c.groupsMu.Unlock()
 		return c.releaseObject(ctx, oid)
 	}
-	p := c.objectPinger()
+	p := c.pinger.Load()
 	done := make(chan error, 1)
 	c.groupOps.Go(func() {
 		if err := p.acquire(c.rpcCtx); err != nil {
@@ -270,7 +263,7 @@ func (p *objectPinger) setError(err error) {
 }
 
 func (c *dcomConn) sessionFailure() <-chan struct{} {
-	if p := c.pingHealth.Load(); p != nil {
+	if p := c.pinger.Load(); p != nil {
 		return p.failed
 	}
 	return nil
@@ -279,7 +272,7 @@ func (c *dcomConn) sessionFailure() <-chan struct{} {
 func (p *objectPinger) healthError() error { p.errMu.RLock(); defer p.errMu.RUnlock(); return p.err }
 
 func (c *dcomConn) keepaliveError() error {
-	p := c.pingHealth.Load()
+	p := c.pinger.Load()
 	if p == nil {
 		return nil
 	}
@@ -287,11 +280,7 @@ func (c *dcomConn) keepaliveError() error {
 }
 
 func (c *dcomConn) stopKeepalive(ctx context.Context) error {
-	c.pingMu.Lock()
-	p := c.pinger
-	c.pinger = nil
-	c.pingHealth.Store(nil)
-	c.pingMu.Unlock()
+	p := c.pinger.Swap(nil)
 	if p == nil {
 		return nil
 	}

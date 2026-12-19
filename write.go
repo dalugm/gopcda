@@ -42,11 +42,11 @@ type WriteResult struct {
 // ErrWriteAcknowledged.
 func (s *Server) WriteItem(ctx context.Context, itemID string, value any) (*WriteResult, error) {
 	if err := validateItemID(itemID); err != nil {
-		return nil, errors.Join(ErrWriteNotAttempted, err)
+		return nil, errors.Join(ErrWriteNotAttempted, s.operationError(ctx, err))
 	}
 	v, err := writeVariant(value)
 	if err != nil {
-		return nil, errors.Join(ErrWriteNotAttempted, err)
+		return nil, errors.Join(ErrWriteNotAttempted, s.operationError(ctx, err))
 	}
 	dispatched := false
 	result, err := serverCall(

@@ -39,9 +39,7 @@ type dcomConn struct {
 	nextGroupID     int
 	groups          map[int]*persistentGroup
 	closed          bool
-	pingMu          sync.Mutex
-	pinger          *objectPinger
-	pingHealth      atomic.Pointer[objectPinger]
+	pinger          atomic.Pointer[objectPinger]
 	serverOID       uint64
 	serverFlags     uint32
 	serverRefs      uint32

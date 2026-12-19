@@ -49,13 +49,14 @@ func TestCanceledKeepaliveChangePreservesSession(t *testing.T) {
 			}
 		})
 	}
+	p := c.pinger.Load()
 	if err := c.keepaliveError(); err != nil || len(wire.changes) != 1 ||
-		len(c.pinger.objects) != 1 || c.pinger.objects[7] != 1 {
+		len(p.objects) != 1 || p.objects[7] != 1 {
 		t.Fatalf(
 			"cancellation changed session state: health=%v changes=%d objects=%v",
 			err,
 			len(wire.changes),
-			c.pinger.objects,
+			p.objects,
 		)
 	}
 	if err := c.retainObject(t.Context(), 8, 0); err != nil {
@@ -70,10 +71,11 @@ func TestKeepaliveWaitIsCancellable(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := &dcomConn{rpcCtx: t.Context(), serverOID: 7}
 		wire := startTestKeepalive(t, c)
-		if err := c.pinger.acquire(t.Context()); err != nil {
+		p := c.pinger.Load()
+		if err := p.acquire(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		defer c.pinger.release()
+		defer p.release()
 		for _, call := range []func(context.Context) error{
 			func(ctx context.Context) error { return c.retainObject(ctx, 8, 0) },
 			func(ctx context.Context) error { return c.releaseObject(ctx, 7) },
@@ -111,7 +113,7 @@ func TestDispatchedPingFailureStillInvalidatesSession(t *testing.T) {
 			if !errors.Is(c.keepaliveError(), cause) || len(wire.changes) != 2 {
 				t.Fatal("dispatched ping failure was hidden")
 			}
-			if c.pinger.objects[7] != 1 {
+			if c.pinger.Load().objects[7] != 1 {
 				t.Fatal("unconfirmed deletion was lost before session cleanup")
 			}
 		})

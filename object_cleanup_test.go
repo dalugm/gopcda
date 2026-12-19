@@ -518,7 +518,7 @@ func TestEnumerationObjectLifetime(t *testing.T) {
 			wire := &pingClient{}
 			p := newObjectPinger()
 			p.client = wire
-			server.conn.(*objectCleanupConnection).pinger = p
+			server.conn.(*objectCleanupConnection).pinger.Store(p)
 			_, err := server.BrowseItemIDs(t.Context(), "")
 			if !errors.Is(err, state.readErr) || !state.released || !state.closed["enumerator"] {
 				t.Fatalf("err=%v state=%+v", err, state)
@@ -587,7 +587,7 @@ func TestBrowseCleanupSurvivesPingGateTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		server, state, wire := newPingableEnumerator(t)
 		conn := server.conn.(*objectCleanupConnection)
-		p := conn.pinger
+		p := conn.pinger.Load()
 		bind := conn.bind
 		unblock := make(chan struct{})
 		conn.bind = func(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {

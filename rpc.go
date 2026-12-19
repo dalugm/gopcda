@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
+	"syscall"
 
 	"github.com/oiweiwei/go-msrpc/dcerpc"
 	"github.com/oiweiwei/go-msrpc/midl/uuid"
@@ -141,8 +143,15 @@ func invokePersistent(ctx context.Context, conn dcerpc.Conn, ipid *dcom.IPID, op
 }
 
 func rpcNetworkFailure(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return true
+	for _, cause := range []error{
+		context.Canceled, context.DeadlineExceeded,
+		io.EOF, io.ErrUnexpectedEOF, io.ErrClosedPipe, net.ErrClosed, syscall.EPIPE,
+		syscall.ECONNRESET, syscall.ECONNABORTED, syscall.ECONNREFUSED,
+		dcerpc.ErrClosed, dcerpc.ErrConnClosed, dcerpc.ErrShutdown,
+	} {
+		if errors.Is(err, cause) {
+			return true
+		}
 	}
 	if _, ok := errors.AsType[*net.OpError](err); ok {
 		return true
