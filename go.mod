@@ -3,8 +3,8 @@ module github.com/dalugm/gopcda
 go 1.26.0
 
 require (
-	github.com/oiweiwei/go-msrpc v1.6.7
-	github.com/oiweiwei/go-opcda v0.7.0
+	github.com/oiweiwei/go-msrpc v1.6.8-0.20261219084403-47c7d74a1de1
+	github.com/oiweiwei/go-opcda v0.7.1-0.20261219114106-980c140c20f1
 )
 
 require (
@@ -24,8 +24,8 @@ require (
 	github.com/oiweiwei/go-smb2.fork v1.0.2 // indirect
 	github.com/oiweiwei/gokrb5.fork/v9 v9.0.8 // indirect
 	github.com/rs/zerolog v1.35.1 // indirect
-	golang.org/x/crypto v0.58.0 // indirect
-	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )

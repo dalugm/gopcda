@@ -14,14 +14,20 @@ import (
 	"github.com/oiweiwei/go-msrpc/ndr"
 )
 
-func TestBYREFRejectsIncompatiblePointerAlias(t *testing.T) {
-	// The outer BYREF marker and the deferred VARIANT pointer share an ID.
-	wire, err := hex.DecodeString("04000000000000000c400000000000000c4000000100000001000000")
+func TestBYREFRepeatedPointerMarkers(t *testing.T) {
+	want := Variant{Type: VTByRef | VTVariant, Value: Variant{Type: VTI4, Value: int32(7)}}
+	v, err := writeVariant(want)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unmarshalTestVariant(wire); err == nil {
-		t.Fatal("accepted a VARIANT pointer aliased to a BYREF marker")
+	wire := marshalTestVariant(t, v)
+	copy(wire[24:28], wire[20:24]) // Match the outer BYREF marker.
+	got, err := decodeTestVariant(wire)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %#v, want %#v, err=%v", got, want, err)
+	}
+	if _, err := unmarshalTestVariant(wire[:28]); err == nil {
+		t.Fatal("accepted a missing deferred VARIANT")
 	}
 }
 

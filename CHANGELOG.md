@@ -39,11 +39,8 @@
   includes its OPCEnum DA categories in `registeredVersions`. The Go API
   adds `ListServers` and retains `ResolveProgID`. A known ProgID can still
   be supplied directly in `OPCDA_PROGID` when `OPCDA_CLSID` is unset.
-- Fixed a panic when decoding NDR32 responses that reuse a pointer ID
-  for incompatible types in VARIANTs or OPC item result arrays.
-- Reading a BSTR or VARIANT array now fails if the NDR decoder treats
-  independent elements as aliases. Previously a string could silently
-  become empty.
+- Fixed NDR32 decoding when servers reuse nonzero pointer markers across
+  OPC item results, BYREF values or BSTR and VARIANT array elements.
 - Added `Server.Capabilities` and `opcda capabilities` to check DA 2 and DA 3
   server interfaces on demand without creating groups or accessing items.
   The CLI keeps the four boolean fields and adds an

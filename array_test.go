@@ -3,7 +3,6 @@ package opcda
 import (
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"math"
 	"reflect"
 	"testing"
@@ -65,7 +64,7 @@ func checkArrayFixture(t *testing.T, fixture string, vt uint16, values []any) {
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got=%#v err=%v", got, err)
 	}
-	// The released upstream codec must read our wire contract and produce
+	// The upstream codec must read our wire contract and produce
 	// a typed-array response that the local validation layer can consume.
 	var upstream oaut.Variant
 	if err := ndr.Unmarshal(wire, &upstream); err != nil {
@@ -121,11 +120,6 @@ func TestArrayRepeatedPointerMarkers(t *testing.T) {
 				binary.LittleEndian.PutUint32(wire[68:], marker)
 				binary.LittleEndian.PutUint32(wire[72:], marker)
 				got, err := decodeTestVariant(wire)
-				// Older NDR readers alias repeated numeric markers. Only that
-				// specific error is safe until both elements can be decoded.
-				if marker == 1 && errors.Is(err, errAliasedArrayElement) {
-					continue
-				}
 				if err != nil || !reflect.DeepEqual(got, want) {
 					t.Fatalf("marker %#x: got %#v, want %#v, err=%v", marker, got, want, err)
 				}

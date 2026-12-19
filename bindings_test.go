@@ -11,12 +11,19 @@ import (
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
-func TestBindingsRejectIncompatiblePointerAliases(t *testing.T) {
+func TestBindingsReadRepeatedPointerMarkers(t *testing.T) {
+	// Nonzero [unique] markers may repeat across unrelated fields.
 	for _, offset := range []int{32, 64} { // VARIANT and HRESULT array pointers
 		wire := readFixture()
-		copy(wire[offset:offset+4], wire[8:12]) // Item state array ID
-		if err := ndr.Unmarshal(wire, &batchReadResponse{count: 1}); err == nil {
-			t.Fatalf("accepted incompatible pointer at offset %d", offset)
+		copy(wire[offset:offset+4], wire[8:12])
+		response := batchReadResponse{count: 1}
+		if err := ndr.Unmarshal(wire, &response); err != nil {
+			t.Fatalf("offset %d: %v", offset, err)
+		}
+		got, err := response.singleResult("test")
+		if err != nil || got.Value != float32(12.5) || got.Quality != 0xc0 ||
+			got.SourceTimestamp != time.Unix(0, 0).UTC() {
+			t.Fatalf("offset %d: got %+v, err=%v", offset, got, err)
 		}
 	}
 }

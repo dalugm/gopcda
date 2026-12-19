@@ -3,6 +3,7 @@ package opcda
 import (
 	"context"
 	"encoding/binary"
+	"math"
 	"slices"
 	"strconv"
 	"testing"
@@ -73,19 +74,17 @@ func TestBatchReadDeferredVariants(t *testing.T) {
 		put(off, uint32(i+1))
 		binary.LittleEndian.PutUint64(b[off+4:], 116444736000000000)
 		binary.LittleEndian.PutUint16(b[off+12:], 0xc0)
-		put(off+16, uint32(0x20004+i*4))
+		put(off+16, 0x20004) // Reuse the marker for two independent values.
 	}
-	for i := range 2 {
+	for i, value := range [...]float32{12.5, 22.5} {
 		off := 56 + i*24
 		put(off, 3)
 		binary.LittleEndian.PutUint16(b[off+8:], 4)
 		put(off+16, 4)
-		put(off+20, 0x41480000)
+		put(off+20, math.Float32bits(value))
 	}
 	put(104, 0x2000c)
 	put(108, 2)
-	put(116, 0xc0040007)
-	put(120, 1)
 	r := batchReadResponse{count: 2}
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
@@ -94,6 +93,18 @@ func TestBatchReadDeferredVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := r.result(0, "A"), r.result(1, "B")
+	if first.Value != float32(12.5) || second.Value != float32(22.5) {
+		t.Fatalf("repeated markers mixed up values: %+v %+v", first, second)
+	}
+	put(116, 0xc0040007)
+	put(120, 1)
+	if err := ndr.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.check(); err != nil {
+		t.Fatal(err)
+	}
+	first, second = r.result(0, "A"), r.result(1, "B")
 	if first.Value != float32(12.5) || first.Error != nil || second.Error == nil {
 		t.Fatalf("%+v %+v", first, second)
 	}

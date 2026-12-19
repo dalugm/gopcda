@@ -110,6 +110,5 @@ Pass the array as the value to [`WriteItem` or `WriteItems`](usage.md#writing-va
 
 Known unsupported COM objects and records produce per-item errors so other
 results and server HRESULTs remain available. Malformed or unknown encodings
-can fail the whole RPC. If an NDR decoder aliases independent BSTR or VARIANT
-elements because the server reused a pointer marker, the client fails the
-read to avoid returning incorrect values.
+can fail the whole RPC. BSTR and VARIANT array elements are decoded
+independently even when a server reuses a nonzero pointer marker.

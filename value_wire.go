@@ -52,14 +52,6 @@ type valueReader struct {
 	ctx context.Context
 }
 
-var errAliasedArrayElement = errors.New("NDR decoder aliased independent SAFEARRAY elements")
-
-// SAFEARRAY elements use unique pointers. If the decoder treats a repeated
-// marker as an alias, it skips a deferred payload and misaligns the response.
-func (r valueReader) rejectElementAlias(any) {
-	_ = r.SetErr(errAliasedArrayElement)
-}
-
 func (r valueReader) ReadSize(n *uint64) error {
 	if err := r.Reader.ReadSize(n); err != nil {
 		return err
@@ -77,11 +69,11 @@ func (r valueReader) ReadPointer(
 ) error {
 	switch p := ptr.(type) {
 	case **oaut.String:
-		return readBSTRPointer(r.Reader, p, r.rejectElementAlias)
+		return readBSTRPointer(r.Reader, p)
 	case **oaut.Variant:
 		return r.Reader.ReadPointer(
 			ptr,
-			r.rejectElementAlias,
+			nil,
 			ndr.UnmarshalNDRFunc(func(_ context.Context, target ndr.Reader) error {
 				*p = &oaut.Variant{}
 				return unmarshalReadVariant(r.ctx, target, *p)
