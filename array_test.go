@@ -15,6 +15,24 @@ import (
 	"github.com/oiweiwei/go-msrpc/ndr"
 )
 
+func BenchmarkReadFloat32Array512(b *testing.B) {
+	a := Array{ElementType: VTR4, Bounds: []ArrayBound{{Count: 512}}, Values: make([]any, 512)}
+	for i := range a.Values {
+		a.Values[i] = float32(i)
+	}
+	wire, err := writeArray(a, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		got, err := readArray(wire, VTR4, 0)
+		if err != nil || len(got.Values) != len(a.Values) {
+			b.Fatalf("read %d elements: %v", len(got.Values), err)
+		}
+	}
+}
+
 func TestArrayRoundTrip(t *testing.T) {
 	for _, a := range []Array{
 		{ElementType: VTI4, Bounds: []ArrayBound{{Count: 1025}, {Count: 1024}, {Count: 0}}, Values: []any{}},
@@ -233,6 +251,32 @@ func TestMixedArrayRequiresExplicitVariantsBeforeDispatch(t *testing.T) {
 	v.Value = a
 	if got := valueRoundTrip(t, v); !reflect.DeepEqual(got, v) {
 		t.Fatalf("mixed array = %#v, want %#v", got, v)
+	}
+}
+
+func TestReadArrayValidatesCountsBeforeNestedValues(t *testing.T) {
+	a := Array{
+		ElementType: VTVariant,
+		Bounds:      []ArrayBound{{Count: 1}},
+		Values:      []any{Variant{Type: VTEmpty}},
+	}
+	wire, err := writeArray(a, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := wire.ArrayStructs.GetValue().(*oaut.SafeArrayVariant)
+	data.Variant[0] = nil
+	for _, mismatch := range []string{"size", "length"} {
+		data.Size = 0
+		if mismatch == "length" {
+			data.Size = 1
+			data.Variant = append(data.Variant, nil)
+		}
+		got, err := readArray(wire, VTVariant, 0)
+		if err == nil || !strings.Contains(err.Error(), "payload does not match bounds") ||
+			got.Values != nil {
+			t.Errorf("%s mismatch: got %+v, %v", mismatch, got, err)
+		}
 	}
 }
 

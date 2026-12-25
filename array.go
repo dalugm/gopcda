@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 )
@@ -22,6 +23,8 @@ type ArrayBound struct {
 // Array preserves SAFEARRAY element types and bounds. Bounds are in wire order:
 // rightmost (fastest-changing) dimension first. Values are flat in that order.
 // A nil Bounds and nil Values pair represents a null SAFEARRAY.
+// VTVariant arrays require a Variant for each element. Other arrays carry
+// the Go payloads for ElementType directly.
 type Array struct {
 	ElementType VariantType  `json:"elementType"`
 	Bounds      []ArrayBound `json:"bounds"`
@@ -39,17 +42,11 @@ func arrayLayout(vt VariantType) (tag, width uint32, features uint16, err error)
 	case VTI8, VTUI8, VTR8, VTCY, VTDate:
 		return uint32(oaut.SafeArrayTypeI8), 8, uint16(oaut.AdvFeatureFlagHaveVarType), nil
 	case VTBSTR:
-		return uint32(
-				oaut.SafeArrayTypeString,
-			), 4, uint16(
-				oaut.AdvFeatureFlagString | oaut.AdvFeatureFlagHaveVarType,
-			), nil
+		flags := oaut.AdvFeatureFlagString | oaut.AdvFeatureFlagHaveVarType
+		return uint32(oaut.SafeArrayTypeString), 4, uint16(flags), nil
 	case VTVariant:
-		return uint32(
-				oaut.SafeArrayTypeVariant,
-			), 16, uint16(
-				oaut.AdvFeatureFlagVariant | oaut.AdvFeatureFlagHaveVarType,
-			), nil
+		flags := oaut.AdvFeatureFlagVariant | oaut.AdvFeatureFlagHaveVarType
+		return uint32(oaut.SafeArrayTypeVariant), 16, uint16(flags), nil
 	default:
 		return 0, 0, 0, fmt.Errorf(
 			"unsupported SAFEARRAY element type 0x%04x (use VARIANT elements for DECIMAL)",
@@ -107,95 +104,116 @@ func writeArray(a Array, depth int) (*oaut.SafeArray, error) {
 		LocksCount:     uint32(a.ElementType) << 16,
 		ArrayStructs:   &oaut.SafeArrayUnion{SafeArrayType: tag},
 	}
-	for _, b := range a.Bounds {
-		result.Bound = append(
-			result.Bound,
-			&oaut.SafeArrayBound{ElementsCount: b.Count, LowerBound: b.Lower},
-		)
-	}
-	var bytes []byte
-	var words []uint16
-	var longs []uint32
-	var hypers []int64
-	var strings []*oaut.String
-	var variants []*oaut.Variant
-	for i, value := range a.Values {
-		if a.ElementType == VTVariant {
-			variant, ok := value.(Variant)
-			if !ok {
-				return nil, fmt.Errorf(
-					"SAFEARRAY element %d: expected %T, got %T",
-					i,
-					variant,
-					value,
-				)
-			}
-			v, e := writeVariantDepth(variant, depth+1)
-			if e != nil {
-				return nil, fmt.Errorf("SAFEARRAY element %d: %w", i, e)
-			}
-			variants = append(variants, v)
-			continue
-		}
-		v, e := writeVariantDepth(Variant{Type: a.ElementType, Value: value}, depth)
-		if e != nil {
-			return nil, fmt.Errorf("SAFEARRAY element %d: %w", i, e)
-		}
-		switch x := v.VarUnion.GetValue().(type) {
-		case uint8:
-			bytes = append(bytes, x)
-		case int16:
-			words = append(words, uint16(x))
-		case uint16:
-			words = append(words, x)
-		case int32:
-			longs = append(longs, uint32(x))
-		case uint32:
-			longs = append(longs, x)
-		case float32:
-			longs = append(longs, math.Float32bits(x))
-		case int64:
-			hypers = append(hypers, x)
-		case uint64:
-			hypers = append(hypers, int64(x))
-		case float64:
-			hypers = append(hypers, int64(math.Float64bits(x)))
-		case *oaut.Currency:
-			hypers = append(hypers, x.Int64)
-		case *oaut.String:
-			strings = append(strings, x)
-		default:
-			return nil, fmt.Errorf("invalid SAFEARRAY element %d", i)
-		}
+	result.Bound = make([]*oaut.SafeArrayBound, len(a.Bounds))
+	for i, b := range a.Bounds {
+		result.Bound[i] = &oaut.SafeArrayBound{ElementsCount: b.Count, LowerBound: b.Lower}
 	}
 	size := uint32(count)
 	switch tag {
 	case uint32(oaut.SafeArrayTypeI1):
-		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Byte{
-			Byte: &oaut.ByteSizedArray{Size: size, Data: bytes},
+		data := &oaut.ByteSizedArray{Size: size}
+		if a.ElementType == VTI1 {
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[int8, byte])
+		} else {
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[uint8, byte])
 		}
+		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Byte{Byte: data}
 	case uint32(oaut.SafeArrayTypeI2):
-		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Word{
-			Word: &oaut.WordSizedArray{Size: size, Data: words},
+		data := &oaut.WordSizedArray{Size: size}
+		switch a.ElementType {
+		case VTI2:
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[int16, uint16])
+		case VTUI2:
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[uint16, uint16])
+		case VTBool:
+			data.Data, err = encodeArrayElements(
+				a.Values,
+				func(x bool) (uint16, error) { return uint16(automationBool(x)), nil },
+			)
 		}
+		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Word{Word: data}
 	case uint32(oaut.SafeArrayTypeI4):
-		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Long{
-			Long: &oaut.DwordSizedArray{Size: size, Data: longs},
+		data := &oaut.DwordSizedArray{Size: size}
+		switch a.ElementType {
+		case VTI4, VTInt:
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[int32, uint32])
+		case VTUI4, VTUint:
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[uint32, uint32])
+		case VTError:
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[ErrorCode, uint32])
+		case VTR4:
+			data.Data, err = encodeArrayElements(a.Values, func(x float32) (uint32, error) {
+				if !finite(float64(x)) {
+					return 0, errNonFinite
+				}
+				return math.Float32bits(x), nil
+			})
 		}
+		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Long{Long: data}
 	case uint32(oaut.SafeArrayTypeI8):
-		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Hyper{
-			Hyper: &oaut.HyperSizedArray{Size: size, Data: hypers},
+		data := &oaut.HyperSizedArray{Size: size}
+		switch a.ElementType {
+		case VTI8:
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[int64, int64])
+		case VTUI8:
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[uint64, int64])
+		case VTCY:
+			data.Data, err = encodeArrayElements(a.Values, arrayBits[Currency, int64])
+		case VTR8:
+			data.Data, err = encodeArrayElements(a.Values, func(x float64) (int64, error) {
+				if !finite(x) {
+					return 0, errNonFinite
+				}
+				return int64(math.Float64bits(x)), nil
+			})
+		case VTDate:
+			data.Data, err = encodeArrayElements(a.Values, func(x time.Time) (int64, error) {
+				n, err := dateAutomation(x)
+				return int64(math.Float64bits(n)), err
+			})
 		}
+		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Hyper{Hyper: data}
 	case uint32(oaut.SafeArrayTypeString):
-		result.ArrayStructs.Value = &oaut.SafeArrayUnion_String{
-			String: &oaut.SafeArrayString{Size: size, String: strings},
-		}
+		data := &oaut.SafeArrayString{Size: size}
+		data.String, err = encodeArrayElements(a.Values, writeBSTR)
+		result.ArrayStructs.Value = &oaut.SafeArrayUnion_String{String: data}
 	case uint32(oaut.SafeArrayTypeVariant):
-		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Variant{
-			Variant: &oaut.SafeArrayVariant{Size: size, Variant: variants},
-		}
+		data := &oaut.SafeArrayVariant{Size: size}
+		data.Variant, err = encodeArrayElements(a.Values, func(x Variant) (*oaut.Variant, error) {
+			return writeVariantDepth(x, depth+1)
+		})
+		result.ArrayStructs.Value = &oaut.SafeArrayUnion_Variant{Variant: data}
+	}
+	if err != nil {
+		return nil, err
 	}
 	return result, nil
+}
+
+type arrayInteger interface {
+	~int8 | ~uint8 | ~int16 | ~uint16 | ~int32 | ~uint32 | ~int64 | ~uint64
+}
+
+// SAFEARRAYs share wire storage between signed and unsigned types of the same width.
+func arrayBits[T arrayInteger, W byte | uint16 | uint32 | int64](x T) (W, error) {
+	return W(x), nil
+}
+
+// Check the declared element type before converting directly to the wire slice.
+func encodeArrayElements[T, W any](values []any, encode func(T) (W, error)) ([]W, error) {
+	data := make([]W, len(values))
+	for i, raw := range values {
+		value, ok := raw.(T)
+		if !ok {
+			return nil, fmt.Errorf("SAFEARRAY element %d: expected %T, got %T", i, value, raw)
+		}
+		element, err := encode(value)
+		if err != nil {
+			return nil, fmt.Errorf("SAFEARRAY element %d: %w", i, err)
+		}
+		data[i] = element
+	}
+	return data, nil
 }
 
 func readArray(a *oaut.SafeArray, vt VariantType, depth int) (Array, error) {
@@ -208,7 +226,7 @@ func readArray(a *oaut.SafeArray, vt VariantType, depth int) (Array, error) {
 		return result, nil
 	}
 	if a.ArrayStructs == nil || a.ArrayStructs.SafeArrayType != tag || a.ElementsLength != width ||
-		int(a.DimsCount) != len(a.Bound) {
+		int(a.DimsCount) != len(a.Bound) || len(a.Bound) > maxArrayDimensions {
 		return result, errors.New("inconsistent SAFEARRAY header")
 	}
 	if a.Features&uint16(oaut.AdvFeatureFlagHaveVarType) != 0 &&
@@ -221,117 +239,126 @@ func readArray(a *oaut.SafeArray, vt VariantType, depth int) (Array, error) {
 	if a.Features&typeFeatures != features&typeFeatures {
 		return result, errors.New("inconsistent SAFEARRAY features")
 	}
-	for _, b := range a.Bound {
+	result.Bounds = make([]ArrayBound, len(a.Bound))
+	for i, b := range a.Bound {
 		if b == nil {
 			return result, errors.New("missing SAFEARRAY bound")
 		}
-		result.Bounds = append(
-			result.Bounds,
-			ArrayBound{Lower: b.LowerBound, Count: b.ElementsCount},
-		)
+		result.Bounds[i] = ArrayBound{Lower: b.LowerBound, Count: b.ElementsCount}
 	}
 	count, err := arrayCount(result.Bounds)
 	if err != nil {
 		return result, err
 	}
-	result.Values = make([]any, 0, count)
-	var size uint32
-	switch p := a.ArrayStructs.GetValue().(type) {
+	result.Values, err = readArrayValues(a.ArrayStructs, count, vt, depth)
+	return result, err
+}
+
+func readArrayValues(
+	data *oaut.SafeArrayUnion,
+	count int,
+	vt VariantType,
+	depth int,
+) ([]any, error) {
+	switch p := data.GetValue().(type) {
 	case *oaut.ByteSizedArray:
 		if p == nil {
-			return result, errors.New("missing SAFEARRAY data")
+			break
 		}
-		size = p.Size
-		for _, n := range p.Data {
+		return decodeArrayElements(count, p.Size, p.Data, func(n byte) (any, error) {
 			if vt == VTI1 {
-				result.Values = append(result.Values, int8(n))
-			} else {
-				result.Values = append(result.Values, n)
+				return int8(n), nil
 			}
-		}
+			return n, nil
+		})
 	case *oaut.WordSizedArray:
 		if p == nil {
-			return result, errors.New("missing SAFEARRAY data")
+			break
 		}
-		size = p.Size
-		for _, n := range p.Data {
-			var v any = n
+		return decodeArrayElements(count, p.Size, p.Data, func(n uint16) (any, error) {
 			switch vt {
 			case VTI2:
-				v = int16(n)
+				return int16(n), nil
 			case VTBool:
-				v = n != 0
+				return n != 0, nil
+			default:
+				return n, nil
 			}
-			result.Values = append(result.Values, v)
-		}
+		})
 	case *oaut.DwordSizedArray:
 		if p == nil {
-			return result, errors.New("missing SAFEARRAY data")
+			break
 		}
-		size = p.Size
-		for _, n := range p.Data {
-			var v any = n
+		return decodeArrayElements(count, p.Size, p.Data, func(n uint32) (any, error) {
 			switch vt {
 			case VTI4, VTInt:
-				v = int32(n)
+				return int32(n), nil
 			case VTR4:
-				v = math.Float32frombits(n)
+				return math.Float32frombits(n), nil
 			case VTError:
-				v = ErrorCode(n)
+				return ErrorCode(n), nil
+			default:
+				return n, nil
 			}
-			result.Values = append(result.Values, v)
-		}
+		})
 	case *oaut.HyperSizedArray:
 		if p == nil {
-			return result, errors.New("missing SAFEARRAY data")
+			break
 		}
-		size = p.Size
-		for _, n := range p.Data {
-			var v any = n
+		return decodeArrayElements(count, p.Size, p.Data, func(n int64) (any, error) {
 			switch vt {
 			case VTUI8:
-				v = uint64(n)
+				return uint64(n), nil
 			case VTR8:
-				v = math.Float64frombits(uint64(n))
+				return math.Float64frombits(uint64(n)), nil
 			case VTCY:
-				v = Currency(n)
+				return Currency(n), nil
 			case VTDate:
-				v, err = automationDate(math.Float64frombits(uint64(n)))
-				if err != nil {
-					return result, err
-				}
+				return automationDate(math.Float64frombits(uint64(n)))
+			default:
+				return n, nil
 			}
-			result.Values = append(result.Values, v)
-		}
+		})
 	case *oaut.SafeArrayString:
 		if p == nil {
-			return result, errors.New("missing SAFEARRAY data")
+			break
 		}
-		size = p.Size
-		for _, s := range p.String {
-			value := ""
-			if s != nil {
-				value = s.Data
+		return decodeArrayElements(count, p.Size, p.String, func(s *oaut.String) (any, error) {
+			if s == nil {
+				return "", nil
 			}
-			result.Values = append(result.Values, value)
-		}
+			return s.Data, nil
+		})
 	case *oaut.SafeArrayVariant:
 		if p == nil {
-			return result, errors.New("missing SAFEARRAY data")
+			break
 		}
-		size = p.Size
-		for i, v := range p.Variant {
-			value, e := readVariant(v, depth+1)
-			if e != nil {
-				return result, fmt.Errorf("SAFEARRAY element %d: %w", i, e)
-			}
-			result.Values = append(result.Values, value)
-		}
+		return decodeArrayElements(count, p.Size, p.Variant, func(v *oaut.Variant) (any, error) {
+			return readVariant(v, depth+1)
+		})
 	default:
-		return result, errors.New("invalid SAFEARRAY payload")
+		return nil, errors.New("invalid SAFEARRAY payload")
 	}
-	if int(size) != count || len(result.Values) != count {
-		return result, errors.New("SAFEARRAY payload does not match bounds")
+	return nil, errors.New("missing SAFEARRAY data")
+}
+
+// Validate both counts before allocating the output or descending into nested values.
+func decodeArrayElements[T any](
+	count int,
+	size uint32,
+	data []T,
+	decode func(T) (any, error),
+) ([]any, error) {
+	if int(size) != count || len(data) != count {
+		return nil, errors.New("SAFEARRAY payload does not match bounds")
 	}
-	return result, nil
+	values := make([]any, count)
+	for i, raw := range data {
+		value, err := decode(raw)
+		if err != nil {
+			return nil, fmt.Errorf("SAFEARRAY element %d: %w", i, err)
+		}
+		values[i] = value
+	}
+	return values, nil
 }
