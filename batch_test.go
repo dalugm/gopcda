@@ -202,6 +202,42 @@ func BenchmarkReadGroup1000(b *testing.B) {
 	}
 }
 
+// Supply successful per-item acknowledgements without transport or NDR costs.
+type decodedWriteConn struct {
+	dcerpc.Conn
+	codes []int32
+}
+
+func (c *decodedWriteConn) Invoke(
+	_ context.Context,
+	op dcerpc.Operation,
+	_ ...dcerpc.CallOption,
+) error {
+	r := op.(*opcOp).resp.(*batchWriteResponse)
+	r.errors = c.codes[:r.count]
+	return nil
+}
+
+func BenchmarkWriteGroup1000(b *testing.B) {
+	const count = 1000
+	c, g, _ := testPersistent()
+	g.syncConn = &decodedWriteConn{codes: make([]int32, count)}
+	requests := make([]WriteRequest, count)
+	for i := range requests {
+		id := "tag" + strconv.Itoa(i)
+		g.items[id] = registeredItem{handle: uint32(i + 1)}
+		requests[i] = WriteRequest{ItemID: id, Variant: Variant{Type: VTR4, Value: float32(i)}}
+	}
+	ctx := b.Context()
+	b.ReportAllocs()
+	for b.Loop() {
+		out, err := c.writeItems(ctx, 1, requests)
+		if err != nil || len(out) != count || out[count-1].Error != nil {
+			b.Fatalf("write %d items: %v", len(out), err)
+		}
+	}
+}
+
 func BenchmarkAddItemsCached1000(b *testing.B) {
 	c, g, wire := testPersistent()
 	ids := make([]string, 1000)

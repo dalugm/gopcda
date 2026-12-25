@@ -345,36 +345,33 @@ temporary group. A non-nil `*opcda.WriteResult` means the server acknowledged
 the write, even if a later cleanup step failed. A nil result means you need
 to inspect the error to determine the outcome.
 
-For repeated writes, register targets once and call `group.WriteItems(ctx, values)`.
-Only the supplied ItemIDs are targeted. A nil or empty map sends no write RPC.
-Use [explicit Go types](values.md#choosing-a-write-type). The server can accept
-some values and reject others in the same call. The following example assumes
-a group containing both test items. It preserves each outcome for its caller.
+For repeated writes, register targets once and call `group.WriteItems(ctx, requests)`.
+An empty or nil slice sends no write RPC. Use each ItemID once per call.
+All occurrences of a duplicate ID are rejected locally with `ErrWriteNotAttempted`,
+even across batch boundaries. Other valid requests proceed in input order.
 
 ```go
-func writeSetpoints(ctx context.Context, group *opcda.Group) (map[string]opcda.WriteResult, error) {
-	results, err := group.WriteItems(ctx, map[string]any{
-		"Test.Speed": float32(12.5),
-		"Test.Level": float64(3.25),
+func writeSetpoints(ctx context.Context, group *opcda.Group) ([]opcda.WriteResult, error) {
+	results, err := group.WriteItems(ctx, []opcda.WriteRequest{
+		{ItemID: "Test.Speed", Variant: opcda.Variant{Type: opcda.VTR4, Value: float32(12.5)}},
+		{ItemID: "Test.Level", Variant: opcda.Variant{Type: opcda.VTR8, Value: float64(3.25)}},
 	})
-	for id, r := range results {
+	for _, r := range results {
 		switch {
 		case errors.Is(r.Error, opcda.ErrWriteOutcomeUnknown):
-			fmt.Println(id, "verify the value before retrying")
+			fmt.Println(r.ItemID, "verify the value before retrying")
 		case r.Error != nil:
-			fmt.Println(id, r.Error)
+			fmt.Println(r.ItemID, r.Error)
 		case r.Status == opcda.WriteClamped:
-			fmt.Println(id, "server limited the output")
+			fmt.Println(r.ItemID, "server limited the output")
 		}
 	}
 	return results, err
 }
 ```
 
-Check the result map even when the call error is nil. Each requested ID has
-an entry even after a call error. For an arbitrary key use `r, ok := results[id]`
-and check `ok` before `r.Error`. A missing key yields the zero value, which
-looks like an ordinary acknowledgement.
+Each `results[i]` corresponds to `requests[i]`, even after a call error.
+Check each result's `Error` before `Status` even when the call error is nil.
 
 | Outcome | How to recognize it |
 | --- | --- |

@@ -16,7 +16,7 @@
 | `Item.ClientHandle` and `Item.ServerHandle` as `int` | Both handles are now `uint32`. |
 | `group.Read(ctx, source)` | `group.ReadAll(ctx, source)`. Use `ReadItems` for an explicit selection. |
 | `err := server.WriteItem(ctx, id, value)` | `result, err := server.WriteItem(ctx, id, value)`. A non-nil result confirms acknowledgement. |
-| `group.Write(ctx, values)` | `group.WriteItems(ctx, values)` returns `(map[string]WriteResult, error)`. Check each entry's `Error` before `Status`. |
+| `group.Write(ctx, values)` | `group.WriteItems(ctx, requests)` takes `[]opcda.WriteRequest` and returns `([]opcda.WriteResult, error)` in request order. Every occurrence of a duplicate ItemID is rejected locally. |
 | `result.SourceTimestampMs` | `result.SourceTimestamp.UnixMilli()`. The new UTC `time.Time` field retains 100 ns FILETIME precision. |
 | `opcda.QualityIsGood(q)`, `QualityIsBad(q)`, `QualityIsUncertain(q)` | `q.IsGood()`, `q.IsBad()`, `q.IsUncertain()` on `result.Quality`, now an unsigned 16-bit `opcda.Quality` |
 | `opcda.QualityDescription(q)` | `q.Description()` |

@@ -53,9 +53,13 @@ func TestWriteUnknownPreservesTransportCause(t *testing.T) {
 	c, g, wire := testPersistent()
 	g.items["A"] = registeredItem{handle: 1, rights: 3}
 	wire.fail = io.EOF
-	result, err := c.writeItems(context.Background(), 1, map[string]any{"A": float32(1)})
+	result, err := c.writeItems(
+		context.Background(),
+		1,
+		[]WriteRequest{{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(1)}}},
+	)
 	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(err, io.EOF) ||
-		!errors.Is(result["A"].Error, ErrWriteOutcomeUnknown) {
+		!errors.Is(result[0].Error, ErrWriteOutcomeUnknown) {
 		t.Fatalf("%v %v", err, result)
 	}
 	if wire.calls.Load() != 1 {
@@ -289,11 +293,14 @@ func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
 				},
 			}
 			const count = 2*DefaultBatchSize + 1
-			values := make(map[string]any, count)
+			values := make([]WriteRequest, count)
 			for i := range count {
 				id := fmt.Sprintf("tag%04d", i)
 				g.items[id] = registeredItem{handle: uint32(i + 1), rights: 3}
-				values[id] = float32(i)
+				values[i] = WriteRequest{
+					ItemID:  id,
+					Variant: Variant{Type: VTR4, Value: float32(i)},
+				}
 			}
 			result, err := c.writeItems(t.Context(), 1, values)
 			if len(result) != count || wire.calls.Load() != 2 {
@@ -322,7 +329,10 @@ func TestWriteFailurePreservesCompletedAndUnattemptedBatches(t *testing.T) {
 			checkFailure("operation", err)
 			for i := range count {
 				id := fmt.Sprintf("tag%04d", i)
-				itemErr := result[id].Error
+				if result[i].ItemID != id {
+					t.Fatalf("write result %d belongs to %q, want %q", i, result[i].ItemID, id)
+				}
+				itemErr := result[i].Error
 				switch {
 				case i < DefaultBatchSize:
 					if itemErr != nil {

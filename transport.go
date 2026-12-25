@@ -20,11 +20,7 @@ type connection interface {
 	removeItems(ctx context.Context, groupID int, itemIDs []string) (map[string]error, error)
 	readAll(ctx context.Context, groupID int, cache bool) ([]ReadResult, error)
 	readItems(ctx context.Context, groupID int, itemIDs []string, cache bool) ([]ReadResult, error)
-	writeItems(
-		ctx context.Context,
-		groupID int,
-		values map[string]any,
-	) (map[string]WriteResult, error)
+	writeItems(ctx context.Context, groupID int, requests []WriteRequest) ([]WriteResult, error)
 	setGroupActive(
 		ctx context.Context,
 		groupID int,

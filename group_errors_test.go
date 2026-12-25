@@ -19,7 +19,7 @@ type groupErrorConn struct {
 	calls    int
 	items    []Item
 	reads    []ReadResult
-	writes   map[string]WriteResult
+	writes   []WriteResult
 	outcomes map[string]error
 }
 
@@ -41,8 +41,8 @@ func (c *groupErrorConn) readItems(context.Context, int, []string, bool) ([]Read
 func (c *groupErrorConn) writeItems(
 	context.Context,
 	int,
-	map[string]any,
-) (map[string]WriteResult, error) {
+	[]WriteRequest,
+) ([]WriteResult, error) {
 	c.calls++
 	return c.writes, c.err
 }
@@ -78,7 +78,7 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 			return g.ReadItems(ctx, []string{"A", "B"}, SourceCache)
 		}},
 		{"write items", "write items to group %q", func(ctx context.Context, g *Group) (any, error) {
-			return g.WriteItems(ctx, map[string]any{"A": int32(1), "B": int32(2)})
+			return g.WriteItems(ctx, []WriteRequest{{ItemID: "A", Variant: Variant{Type: VTI4, Value: int32(1)}}, {ItemID: "B", Variant: Variant{Type: VTI4, Value: int32(2)}}})
 		}},
 		{"remove items", "remove items from group %q", func(ctx context.Context, g *Group) (any, error) {
 			return g.RemoveItems(ctx, []string{"A", "B"})
@@ -107,9 +107,9 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 						},
 						{ItemID: "B", Error: itemErr},
 					},
-					writes: map[string]WriteResult{
-						"A": {Status: WriteClamped},
-						"B": {Error: itemErr},
+					writes: []WriteResult{
+						{ItemID: "A", Status: WriteClamped},
+						{ItemID: "B", Error: itemErr},
 					},
 					outcomes: map[string]error{"A": nil, "B": itemErr},
 				}
@@ -123,7 +123,7 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 					cause = io.EOF
 					if operation.name == "write items" {
 						cause = unknownWrite(cause)
-						conn.writes["B"] = WriteResult{Error: cause}
+						conn.writes[1].Error = cause
 					}
 				case "HRESULT":
 					cause = hresultError("group operation", "", -1)
@@ -143,7 +143,7 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 				}
 				conn.err = cause
 				wantReads := slices.Clone(conn.reads)
-				wantWrites := maps.Clone(conn.writes)
+				wantWrites := slices.Clone(conn.writes)
 				wantOutcomes := maps.Clone(conn.outcomes)
 				result, err := operation.call(ctx, g)
 				if !errors.Is(err, cause) {
@@ -180,13 +180,13 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 							}
 						}
 					}
-					if writes, ok := result.(map[string]WriteResult); ok {
+					if writes, ok := result.([]WriteResult); ok {
 						if len(writes) != 2 {
 							t.Fatalf("missing rejected writes: %v", writes)
 						}
-						for _, id := range []string{"A", "B"} {
-							itemErr := writes[id].Error
-							if !errors.Is(itemErr, cause) ||
+						for i, id := range []string{"A", "B"} {
+							itemErr := writes[i].Error
+							if writes[i].ItemID != id || !errors.Is(itemErr, cause) ||
 								!errors.Is(itemErr, ErrWriteNotAttempted) {
 								t.Fatalf("lost local write outcome for %q: %v", id, itemErr)
 							}
@@ -219,8 +219,8 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 					if !reflect.DeepEqual(values, wantReads) {
 						t.Fatalf("read observations changed: %+v", values)
 					}
-				case map[string]WriteResult:
-					if !maps.Equal(values, wantWrites) {
+				case []WriteResult:
+					if !slices.Equal(values, wantWrites) {
 						t.Fatalf("write results changed: %+v", values)
 					}
 				case map[string]error:

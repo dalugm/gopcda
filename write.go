@@ -22,9 +22,16 @@ const (
 	WriteClamped WriteStatus = 0x0004000e
 )
 
+// WriteRequest pairs a registered ItemID with the value to send in Group.WriteItems.
+type WriteRequest struct {
+	ItemID  string
+	Variant Variant
+}
+
 // WriteResult holds the outcome of writing one item. A nil Error means the
 // server acknowledged the write. Status is valid only for acknowledged writes.
 type WriteResult struct {
+	ItemID string
 	Status WriteStatus
 	Error  error `json:"-"` // Per-item failure from Group.WriteItems.
 }

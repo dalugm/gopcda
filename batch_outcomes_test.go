@@ -237,7 +237,10 @@ func TestBatchWritePreflightReturnsNotAttempted(t *testing.T) {
 				pinger := &objectPinger{err: cause}
 				c.pinger.Store(pinger)
 			}
-			values := map[string]any{"A": float32(1), "B": true}
+			values := []WriteRequest{
+				{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(1)}},
+				{ItemID: "B", Variant: Variant{Type: VTBool, Value: true}},
+			}
 			result, err := c.writeItems(ctx, 1, values)
 			if !errors.Is(err, cause) {
 				t.Fatalf("call error = %v, want cause %v", err, cause)
@@ -245,13 +248,14 @@ func TestBatchWritePreflightReturnsNotAttempted(t *testing.T) {
 			if len(result) != len(values) {
 				t.Fatalf("got %d results, want %d", len(result), len(values))
 			}
-			for id := range values {
-				if !errors.Is(result[id].Error, ErrWriteNotAttempted) ||
-					!errors.Is(result[id].Error, cause) {
+			for i, req := range values {
+				if result[i].ItemID != req.ItemID ||
+					!errors.Is(result[i].Error, ErrWriteNotAttempted) ||
+					!errors.Is(result[i].Error, cause) {
 					t.Fatalf(
-						"%s error = %v, want not attempted and cause %v",
-						id,
-						result[id],
+						"%s: got %v, want not attempted and cause %v",
+						req.ItemID,
+						result[i],
 						cause,
 					)
 				}
@@ -269,32 +273,35 @@ func TestBatchWriteLocalFailuresAreNotAttempted(t *testing.T) {
 	g.items["unsupported"] = registeredItem{handle: 3, rights: 3}
 	g.items["invalid string"] = registeredItem{handle: 4, rights: 3}
 	g.items["valid"] = registeredItem{handle: 5, rights: 3}
-	result, err := c.writeItems(t.Context(), 1, map[string]any{
-		"missing":        true,
-		"nonfinite":      math.Inf(1),
-		"unsupported":    struct{}{},
-		"invalid string": "\xff",
-		"valid":          float32(2),
-	})
-	if err != nil {
-		t.Fatal(err)
+	requests := []WriteRequest{
+		{ItemID: "missing", Variant: Variant{Type: VTBool, Value: true}},
+		{ItemID: "nonfinite", Variant: Variant{Type: VTR8, Value: math.Inf(1)}},
+		{ItemID: "unsupported", Variant: Variant{Type: VTI4, Value: struct{}{}}},
+		{ItemID: "invalid string", Variant: Variant{Type: VTBSTR, Value: "\xff"}},
+		{ItemID: "valid", Variant: Variant{Type: VTR4, Value: float32(2)}},
 	}
-	for id, cause := range map[string]string{
-		"missing":        "item is not registered",
-		"nonfinite":      "must be finite",
-		"unsupported":    "unsupported write type",
-		"invalid string": "valid UTF-8",
+	result, err := c.writeItems(t.Context(), 1, requests)
+	if err != nil || len(result) != len(requests) {
+		t.Fatalf("write results = %v, error = %v", result, err)
+	}
+	for i, cause := range []string{
+		"item is not registered", "must be finite", "unsupported write type", "valid UTF-8",
 	} {
-		itemErr := result[id].Error
-		if !errors.Is(itemErr, ErrWriteNotAttempted) ||
+		itemErr := result[i].Error
+		if result[i].ItemID != requests[i].ItemID || !errors.Is(itemErr, ErrWriteNotAttempted) ||
 			!strings.Contains(itemErr.Error(), cause) {
-			t.Errorf("%s error = %v, want not attempted and cause %q", id, result[id], cause)
+			t.Errorf(
+				"%s error = %v, want not attempted and cause %q",
+				requests[i].ItemID,
+				result[i],
+				cause,
+			)
 		}
 	}
-	if !errors.Is(result["missing"].Error, ErrItemNotRegistered) {
-		t.Errorf("lost registration cause: %v", result["missing"])
+	if !errors.Is(result[0].Error, ErrItemNotRegistered) {
+		t.Errorf("lost registration cause: %v", result[0])
 	}
-	if len(result) != 5 || result["valid"].Error != nil {
+	if result[4].ItemID != "valid" || result[4].Error != nil {
 		t.Fatalf("unexpected write outcomes: %v", result)
 	}
 	if wire.calls.Load() != 1 || len(wire.lastWrite) != 1 || wire.lastWrite[0] != 5 {
@@ -341,12 +348,15 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				t.Fatalf("lost server access rights hint: %+v", items[0])
 			}
 			before := wire.calls.Load()
-			result, err := c.writeItems(t.Context(), 1, map[string]any{"A": float32(1)})
-			item, ok := result["A"]
-			itemErr := item.Error
-			if !ok || len(result) != 1 {
+			result, err := c.writeItems(
+				t.Context(),
+				1,
+				[]WriteRequest{{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(1)}}},
+			)
+			if len(result) != 1 || result[0].ItemID != "A" {
 				t.Fatalf("missing write outcome: %v", result)
 			}
+			itemErr := result[0].Error
 			switch {
 			case test.transport != nil:
 				if !errors.Is(err, test.transport) || !errors.Is(err, ErrWriteOutcomeUnknown) ||
@@ -490,11 +500,11 @@ func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
 			return nil
 		},
 	}
-	values := make(map[string]any, DefaultBatchSize+1)
+	values := make([]WriteRequest, DefaultBatchSize+1)
 	for i := 0; i <= DefaultBatchSize; i++ {
 		id := fmt.Sprintf("item%04d", i)
 		g.items[id] = registeredItem{handle: uint32(i + 1)}
-		values[id] = int32(1)
+		values[i] = WriteRequest{ItemID: id, Variant: Variant{Type: VTI4, Value: int32(1)}}
 	}
 	results, err := group.WriteItems(ctx, values)
 	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrWriteOutcomeUnknown) ||
@@ -503,7 +513,11 @@ func TestBatchWriteCancellationBetweenBatches(t *testing.T) {
 		t.Fatalf("error=%v calls=%d results=%d", err, wire.calls.Load(), len(results))
 	}
 	last := fmt.Sprintf("item%04d", DefaultBatchSize)
-	for id, result := range results {
+	for i, result := range results {
+		id := values[i].ItemID
+		if result.ItemID != id {
+			t.Fatalf("write result %d = %q, want %q", i, result.ItemID, id)
+		}
 		switch id {
 		case last:
 			if !errors.Is(result.Error, ErrWriteNotAttempted) ||

@@ -79,7 +79,7 @@ func (f *fakeServer) WriteItem(
 	if f.err != nil && !errors.Is(f.err, opcda.ErrWriteAcknowledged) {
 		return nil, f.err
 	}
-	return &opcda.WriteResult{Status: f.writeStatus}, f.err
+	return &opcda.WriteResult{ItemID: id, Status: f.writeStatus}, f.err
 }
 
 func (f *fakeServer) AddGroup(

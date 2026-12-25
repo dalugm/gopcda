@@ -74,12 +74,18 @@ func TestGroupWritePreflightReturnsPerItemNotAttempted(t *testing.T) {
 				persistent.closed = true
 				want = ErrGroupClosed
 			}
-			out, err := g.WriteItems(ctx, map[string]any{"A": float32(1), "B": true})
+			out, err := g.WriteItems(
+				ctx,
+				[]WriteRequest{
+					{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(1)}},
+					{ItemID: "B", Variant: Variant{Type: VTBool, Value: true}},
+				},
+			)
 			if !errors.Is(err, want) || len(out) != 2 || wire.calls.Load() != 0 {
 				t.Fatalf("WriteItems = %v, %v; RPCs = %d", out, err, wire.calls.Load())
 			}
-			for id, result := range out {
-				itemErr := result.Error
+			for _, result := range out {
+				id, itemErr := result.ItemID, result.Error
 				if !errors.Is(itemErr, ErrWriteNotAttempted) || !errors.Is(itemErr, want) {
 					t.Fatalf("%s: lost not-attempted marker or cause: %v", id, itemErr)
 				}

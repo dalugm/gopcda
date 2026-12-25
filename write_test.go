@@ -165,7 +165,7 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 					hr.ItemID != "A" {
 					t.Errorf("lost server bad-rights HRESULT: %v", err)
 				}
-			case err != nil || result == nil || result.Error != nil || result.Status != WriteStatus(test.itemError):
+			case err != nil || result == nil || result.ItemID != "A" || result.Error != nil || result.Status != WriteStatus(test.itemError):
 				t.Errorf("server-accepted write: result=%+v error=%v", result, err)
 			}
 			if result != nil && err != nil {

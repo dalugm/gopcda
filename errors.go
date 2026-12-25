@@ -89,17 +89,17 @@ func setupContextError(ctx context.Context, err error) error {
 
 func unknownWrite(err error) error { return fmt.Errorf("%w: %w", ErrWriteOutcomeUnknown, err) }
 
-func unattemptedWrites(values map[string]any, cause error) map[string]WriteResult {
-	result := make(map[string]WriteResult, len(values))
-	notSent := WriteResult{Error: errors.Join(ErrWriteNotAttempted, cause)}
-	for id := range values {
-		result[id] = notSent
+func unattemptedWrites(requests []WriteRequest, cause error) []WriteResult {
+	result := make([]WriteResult, len(requests))
+	notSent := errors.Join(ErrWriteNotAttempted, cause)
+	for i, req := range requests {
+		result[i] = WriteResult{ItemID: req.ItemID, Error: notSent}
 	}
 	return result
 }
 
 func removalErrors(ids []string, cause error) map[string]error {
 	out := make(map[string]error, len(ids))
-	setItemResults(out, ids, cause)
+	setItemErrors(out, ids, cause)
 	return out
 }

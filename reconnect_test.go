@@ -192,8 +192,11 @@ func TestReconnectRestoresGroupAndReportsIndividualFailures(t *testing.T) {
 	}
 
 	first.wire.fail = io.EOF
-	written, err := g.WriteItems(ctx, map[string]any{"A": float32(1)})
-	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(written["A"].Error, io.EOF) {
+	written, err := g.WriteItems(
+		ctx,
+		[]WriteRequest{{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(1)}}},
+	)
+	if !errors.Is(err, ErrWriteOutcomeUnknown) || !errors.Is(written[0].Error, io.EOF) {
 		t.Fatal(written, err)
 	}
 	got, err := g.ReadAll(ctx, SourceDevice)
@@ -220,11 +223,14 @@ func TestReconnectRestoresGroupAndReportsIndividualFailures(t *testing.T) {
 		!errors.Is(subset[2].Error, ErrItemNotRegistered) {
 		t.Fatal(subset, err)
 	}
-	written, err = g.WriteItems(ctx, map[string]any{"B": true})
-	if err != nil || !errors.Is(written["B"].Error, ErrWriteNotAttempted) {
+	written, err = g.WriteItems(
+		ctx,
+		[]WriteRequest{{ItemID: "B", Variant: Variant{Type: VTBool, Value: true}}},
+	)
+	if err != nil || !errors.Is(written[0].Error, ErrWriteNotAttempted) {
 		t.Fatal(written, err)
 	}
-	if _, ok := errors.AsType[*HRESULTError](written["B"].Error); !ok {
+	if _, ok := errors.AsType[*HRESULTError](written[0].Error); !ok {
 		t.Fatal(written)
 	}
 	second.wire.reject = ""
@@ -349,9 +355,12 @@ func TestReconnectWaitAndCloseDuringDial(t *testing.T) {
 		<-redial
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		results, err := g.WriteItems(ctx, map[string]any{"A": true})
+		results, err := g.WriteItems(
+			ctx,
+			[]WriteRequest{{ItemID: "A", Variant: Variant{Type: VTBool, Value: true}}},
+		)
 		if !errors.Is(err, context.DeadlineExceeded) ||
-			!errors.Is(results["A"].Error, ErrWriteNotAttempted) {
+			!errors.Is(results[0].Error, ErrWriteNotAttempted) {
 			t.Fatal(results, err)
 		}
 		addCtx, stop := context.WithTimeout(t.Context(), time.Second)
@@ -372,8 +381,11 @@ func TestReconnectWaitAndCloseDuringDial(t *testing.T) {
 		synctest.Wait()
 		// The read holds the group gate until recovery or cancellation.
 		go func() {
-			results, err := g.WriteItems(t.Context(), map[string]any{"A": true})
-			if !errors.Is(results["A"].Error, ErrWriteNotAttempted) {
+			results, err := g.WriteItems(
+				t.Context(),
+				[]WriteRequest{{ItemID: "A", Variant: Variant{Type: VTBool, Value: true}}},
+			)
+			if !errors.Is(results[0].Error, ErrWriteNotAttempted) {
 				t.Errorf("queued write lost its outcome: %v", results)
 			}
 			done <- err
@@ -527,9 +539,12 @@ func TestReconnectAfterPersistentRPCNetworkTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.wire.fail = fmt.Errorf("read buffer: %w", context.DeadlineExceeded)
-	results, err := g.WriteItems(t.Context(), map[string]any{"A": true})
+	results, err := g.WriteItems(
+		t.Context(),
+		[]WriteRequest{{ItemID: "A", Variant: Variant{Type: VTBool, Value: true}}},
+	)
 	if !errors.Is(err, context.DeadlineExceeded) ||
-		!errors.Is(results["A"].Error, ErrWriteOutcomeUnknown) {
+		!errors.Is(results[0].Error, ErrWriteOutcomeUnknown) {
 		t.Fatalf("write = %v, %v", results, err)
 	}
 	values, err := g.ReadAll(t.Context(), SourceDevice)
@@ -801,12 +816,12 @@ func TestConfiguredBatchesAcrossReconnect(t *testing.T) {
 			err,
 		)
 	}
-	values := make(map[string]any, len(ids))
+	values := make([]WriteRequest, len(ids))
 	for i, id := range ids {
 		if rows[i].ItemID != id || rows[i].Error != nil || rows[i].Value != float32(11+i) {
 			t.Fatalf("restored item %d: %+v", i, rows[i])
 		}
-		values[id] = int32(i)
+		values[i] = WriteRequest{ItemID: id, Variant: Variant{Type: VTI4, Value: int32(i)}}
 	}
 	writes, err := g.WriteItems(ctx, values)
 	if err != nil || len(writes) != len(ids) || second.wire.calls.Load() != 9 {
@@ -814,8 +829,8 @@ func TestConfiguredBatchesAcrossReconnect(t *testing.T) {
 	}
 	// The test server rejects the second item of each write RPC.
 	for i, id := range ids {
-		if (writes[id].Error != nil) != (i%2 == 1) {
-			t.Fatalf("misplaced write status for %q: %v", id, writes[id])
+		if writes[i].ItemID != id || (writes[i].Error != nil) != (i%2 == 1) {
+			t.Fatalf("misplaced write status for %q: %v", id, writes[i])
 		}
 	}
 	removed, err := g.RemoveItems(ctx, ids)

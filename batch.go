@@ -28,9 +28,9 @@ func (c *dcomConn) itemBatches(count int) iter.Seq2[int, int] {
 	}
 }
 
-func setItemResults[T any](dst map[string]T, ids []string, result T) {
+func setItemErrors(dst map[string]error, ids []string, err error) {
 	for _, id := range ids {
-		dst[id] = result
+		dst[id] = err
 	}
 }
 
@@ -243,45 +243,53 @@ func (c *dcomConn) readLocked(
 func (c *dcomConn) writeItems(
 	ctx context.Context,
 	groupID int,
-	values map[string]any,
-) (map[string]WriteResult, error) {
+	requests []WriteRequest,
+) ([]WriteResult, error) {
 	g, err := c.acquireGroup(ctx, groupID)
 	if err != nil {
-		return unattemptedWrites(values, err), err
+		return unattemptedWrites(requests, err), err
 	}
 	defer g.release()
-	ids := make([]string, 0, len(values))
-	for id := range values {
-		ids = append(ids, id)
+	// Count the entire request before dispatch so duplicates cannot cross RPCs.
+	counts := make(map[string]int, len(requests))
+	for _, req := range requests {
+		counts[req.ItemID]++
 	}
-	slices.Sort(ids)
-	result := make(map[string]WriteResult, len(values))
-	known := ids[:0]
-	handles := make([]uint32, 0, len(ids))
-	variants := make([]*oaut.Variant, 0, len(ids))
-	for _, id := range ids {
-		v, ok := g.items[id]
+	result := make([]WriteResult, len(requests))
+	positions := make([]int, 0, len(requests))
+	handles := make([]uint32, 0, len(requests))
+	variants := make([]*oaut.Variant, 0, len(requests))
+	for i, req := range requests {
+		result[i] = WriteResult{ItemID: req.ItemID, Error: ErrWriteNotAttempted}
+		if counts[req.ItemID] > 1 {
+			result[i].Error = fmt.Errorf(
+				"%w: duplicate ItemID %q",
+				ErrWriteNotAttempted,
+				req.ItemID,
+			)
+			continue
+		}
+		v, ok := g.items[req.ItemID]
 		if !ok {
-			result[id] = WriteResult{
-				Error: errors.Join(ErrWriteNotAttempted, ErrItemNotRegistered),
-			}
+			result[i].Error = errors.Join(ErrWriteNotAttempted, ErrItemNotRegistered)
 			continue
 		}
-		// AddItems access rights are hints; the Write response decides permission.
-		variant, err := writeVariant(values[id])
+		// The Write response decides permission, even if AddItems advertised read-only access.
+		variant, err := writeVariant(req.Variant)
 		if err != nil {
-			result[id] = WriteResult{Error: errors.Join(ErrWriteNotAttempted, err)}
+			result[i].Error = errors.Join(ErrWriteNotAttempted, err)
 			continue
 		}
-		known = append(known, id)
+		positions = append(positions, i)
 		handles = append(handles, v.handle)
 		variants = append(variants, variant)
-		result[id] = WriteResult{Error: ErrWriteNotAttempted}
 	}
-	for start, end := range c.itemBatches(len(known)) {
+	for start, end := range c.itemBatches(len(positions)) {
 		if err := ctx.Err(); err != nil {
 			notSent := errors.Join(ErrWriteNotAttempted, err)
-			setItemResults(result, known[start:], WriteResult{Error: notSent})
+			for _, pos := range positions[start:] {
+				result[pos].Error = notSent
+			}
 			return result, err
 		}
 		r := &batchWriteResponse{count: end - start}
@@ -303,11 +311,13 @@ func (c *dcomConn) writeItems(
 			err = r.check()
 		}
 		if err != nil {
-			setItemResults(result, known[start:end], WriteResult{Error: err})
+			for _, pos := range positions[start:end] {
+				result[pos].Error = err
+			}
 			return result, err
 		}
-		for i, id := range known[start:end] {
-			result[id] = r.result(i, id)
+		for i, pos := range positions[start:end] {
+			result[pos] = r.result(i, requests[pos].ItemID)
 		}
 	}
 	return result, nil

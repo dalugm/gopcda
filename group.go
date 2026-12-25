@@ -2,7 +2,6 @@ package opcda
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 )
@@ -119,28 +118,25 @@ func (g *Group) ReadItems(
 	return results, nil
 }
 
-// WriteItems synchronously writes the supplied values to registered items.
-// Only ItemIDs in values are targeted. The result map contains an entry for
-// every requested ItemID, even if a later batch fails. Check each result's
+// WriteItems synchronously writes explicit Variants to registered items.
+// It returns one result per request in input order, even on failure. An empty
+// slice writes nothing. If an ItemID occurs more than once, every occurrence
+// is rejected locally and other valid requests proceed. Check each result's
 // Error before using its Status, even when the operation error is nil.
-// An acknowledged write can report WriteClamped.
 //
 // Use errors.Is on the item error to identify ErrWriteNotAttempted for unsent
 // items and ErrWriteOutcomeUnknown for unconfirmed writes. Writes are never
 // automatically retried.
 func (g *Group) WriteItems(
 	ctx context.Context,
-	values map[string]any,
-) (map[string]WriteResult, error) {
-	write := func(ctx context.Context, c connection, id int) (map[string]WriteResult, error) {
-		out, err := c.writeItems(ctx, id, values)
+	requests []WriteRequest,
+) ([]WriteResult, error) {
+	write := func(ctx context.Context, c connection, id int) ([]WriteResult, error) {
+		out, err := c.writeItems(ctx, id, requests)
 		if reg := g.registration; reg != nil {
-			for id, outcome := range out {
-				if cause := reg.items[id]; cause != nil &&
-					errors.Is(outcome.Error, ErrItemNotRegistered) {
-					outcome.Error = errors.Join(outcome.Error, cause)
-					out[id] = outcome
-				}
+			for i := range out {
+				result := &out[i]
+				result.Error = reg.itemError(result.ItemID, result.Error)
 			}
 		}
 		return out, err
@@ -148,7 +144,7 @@ func (g *Group) WriteItems(
 	results, err := groupCall(ctx, g, false, write)
 	if err != nil {
 		if results == nil {
-			results = unattemptedWrites(values, err)
+			results = unattemptedWrites(requests, err)
 		}
 		return results, fmt.Errorf("opcda: write items to group %q: %w", g.name, err)
 	}

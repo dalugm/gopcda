@@ -163,9 +163,9 @@ func (r *batchWriteResponse) check() error {
 func (r *batchWriteResponse) result(i int, id string) WriteResult {
 	code := r.errors[i]
 	if code < 0 {
-		return WriteResult{Error: hresultError("Write", id, code)}
+		return WriteResult{ItemID: id, Error: hresultError("Write", id, code)}
 	}
-	return WriteResult{Status: WriteStatus(code)}
+	return WriteResult{ItemID: id, Status: WriteStatus(code)}
 }
 
 // SetActive changes only the active flag. Explicit false must have a non-null pointer.

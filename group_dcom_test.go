@@ -127,7 +127,7 @@ func TestGroupReadWriteSerialization(t *testing.T) {
 				if _, err := c.writeItems(
 					context.Background(),
 					1,
-					map[string]any{"A": float32(1)},
+					[]WriteRequest{{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(1)}}},
 				); err != nil {
 					t.Error(err)
 				}
@@ -178,8 +178,11 @@ func TestBatchAddRejectsInvalidUTF8WithoutChangingItemIdentity(t *testing.T) {
 			t.Fatal("ItemID was rewritten")
 		}
 	}
-	outcomes, err := g.WriteItems(t.Context(), map[string]any{ids[0]: float32(1)})
-	if err != nil || !errors.Is(outcomes[ids[0]].Error, ErrWriteNotAttempted) ||
+	outcomes, err := g.WriteItems(
+		t.Context(),
+		[]WriteRequest{{ItemID: ids[0], Variant: Variant{Type: VTR4, Value: float32(1)}}},
+	)
+	if err != nil || !errors.Is(outcomes[0].Error, ErrWriteNotAttempted) ||
 		wire.calls.Load() != 1 {
 		t.Fatalf(
 			"write to invalid ItemID reached a different registered point: %v %v",
@@ -194,20 +197,75 @@ func TestWriteItemsTargetsOnlySuppliedIDs(t *testing.T) {
 	group := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
 	g.items["A"] = registeredItem{handle: 1}
 	g.items["B"] = registeredItem{handle: 2}
-	for _, values := range []map[string]any{nil, {}} {
+	for _, values := range [][]WriteRequest{nil, {}} {
 		results, err := group.WriteItems(t.Context(), values)
 		if err != nil || len(results) != 0 || wire.calls.Load() != 0 {
 			t.Fatalf("empty write returned %v, %v with %d calls", results, err, wire.calls.Load())
 		}
 	}
 
-	results, err := group.WriteItems(t.Context(), map[string]any{"B": float32(1)})
-	result, ok := results["B"]
-	if err != nil || len(results) != 1 || !ok || result.Error != nil || result.Status != WriteOK {
+	results, err := group.WriteItems(
+		t.Context(),
+		[]WriteRequest{{ItemID: "B", Variant: Variant{Type: VTR4, Value: float32(1)}}},
+	)
+	if err != nil || len(results) != 1 || results[0].ItemID != "B" || results[0].Error != nil ||
+		results[0].Status != WriteOK {
 		t.Fatalf("unexpected results: %v, %v", results, err)
 	}
 	if wire.calls.Load() != 1 || len(wire.lastWrite) != 1 || wire.lastWrite[0] != 2 {
 		t.Fatalf("write calls=%d handles=%v", wire.calls.Load(), wire.lastWrite)
+	}
+}
+
+func TestWriteItemsPreservesOrderAndRejectsDuplicatesAcrossBatches(t *testing.T) {
+	c, g, wire := testPersistent()
+	c.cfg.BatchSize = 1
+	group := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
+	g.items["A"] = registeredItem{handle: 1}
+	g.items["B"] = registeredItem{handle: 2}
+	g.items["C"] = registeredItem{handle: 3}
+	g.items["D"] = registeredItem{handle: 4}
+	requests := []WriteRequest{
+		{ItemID: "B", Variant: Variant{Type: VTBool, Value: false}},
+		{ItemID: "C", Variant: Variant{Type: VTInt, Value: int32(7)}},
+		{ItemID: "D", Variant: Variant{Type: VTR4, Value: float64(1)}},
+		{ItemID: "A", Variant: Variant{Type: VTI4, Value: int32(7)}},
+		{ItemID: "B", Variant: Variant{Type: VTBool, Value: true}},
+	}
+	wantWrites := []WriteRequest{requests[1], requests[3]}
+	g.syncConn = &outcomeBatchConn{
+		batchConn: wire,
+		afterInvoke: func(op dcerpc.Operation, call int32) error {
+			req := op.(*opcOp).req.(*batchWriteRequest)
+			if call > 2 || len(req.handles) != 1 || len(req.values) != 1 {
+				t.Fatalf("unexpected write %d: %+v", call, req)
+			}
+			want := wantWrites[call-1]
+			if req.handles[0] != g.items[want.ItemID].handle ||
+				req.values[0].VT != uint16(want.Variant.Type) {
+				t.Fatalf("write %d: got %+v, want %+v", call, req, want)
+			}
+			return nil
+		},
+	}
+	results, err := group.WriteItems(t.Context(), requests)
+	if err != nil || len(results) != len(requests) || wire.calls.Load() != 2 {
+		t.Fatalf("WriteItems = %v, %v, calls = %d", results, err, wire.calls.Load())
+	}
+	for i, result := range results {
+		if result.ItemID != requests[i].ItemID {
+			t.Fatalf("result %d = %q, want %q", i, result.ItemID, requests[i].ItemID)
+		}
+		switch result.ItemID {
+		case "B", "D":
+			if !errors.Is(result.Error, ErrWriteNotAttempted) {
+				t.Errorf("expected local rejection at %d, got %+v", i, result)
+			}
+		default:
+			if result.Error != nil || result.Status != WriteOK {
+				t.Errorf("expected acknowledgement at %d, got %+v", i, result)
+			}
+		}
 	}
 }
 
@@ -226,17 +284,22 @@ func TestBatchWritePartialAndNoRetry(t *testing.T) {
 	g.items["C"] = registeredItem{handle: 3, rights: 1}
 	result, err := group.WriteItems(
 		context.Background(),
-		map[string]any{"B": float64(2), "A": float32(1), "C": float32(1), "missing": float32(1)},
+		[]WriteRequest{
+			{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(1)}},
+			{ItemID: "B", Variant: Variant{Type: VTR8, Value: float64(2)}},
+			{ItemID: "C", Variant: Variant{Type: VTR4, Value: float32(1)}},
+			{ItemID: "missing", Variant: Variant{Type: VTR4, Value: float32(1)}},
+		},
 	)
 	if err != nil || len(result) != 4 {
 		t.Fatalf("unexpected group write: %v, %v", result, err)
 	}
-	if result["A"].Error != nil || result["A"].Status != WriteClamped ||
-		result["C"].Error != nil || result["C"].Status != WriteOK {
+	if result[0].Error != nil || result[0].Status != WriteClamped ||
+		result[2].Error != nil || result[2].Status != WriteOK {
 		t.Fatalf("lost acknowledgements: %v", result)
 	}
-	if result["B"].Error == nil ||
-		!errors.Is(result["missing"].Error, ErrItemNotRegistered) {
+	if result[1].Error == nil ||
+		!errors.Is(result[3].Error, ErrItemNotRegistered) {
 		t.Fatalf("lost item errors: %v", result)
 	}
 	if len(wire.lastWrite) != 3 || wire.lastWrite[0] != 1 || wire.lastWrite[1] != 2 ||
@@ -245,8 +308,11 @@ func TestBatchWritePartialAndNoRetry(t *testing.T) {
 	}
 	wire.fail = errors.New("transport timeout")
 	before := wire.calls.Load()
-	result, err = group.WriteItems(context.Background(), map[string]any{"A": float32(1)})
-	if !errors.Is(err, wire.fail) || !errors.Is(result["A"].Error, ErrWriteOutcomeUnknown) ||
+	result, err = group.WriteItems(
+		context.Background(),
+		[]WriteRequest{{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(1)}}},
+	)
+	if !errors.Is(err, wire.fail) || !errors.Is(result[0].Error, ErrWriteOutcomeUnknown) ||
 		wire.calls.Load() != before+1 {
 		t.Fatal("lost failure or retried write")
 	}

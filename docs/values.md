@@ -9,7 +9,8 @@ can be a 16-bit integer with value `4`, identifying a `VT_R4` point.
 
 ## Type mapping
 
-These mappings apply to single-item and group I/O. In the table, Go types
+For group writes, set `WriteRequest.Variant` to an explicit `Variant` with
+the corresponding VARTYPE and payload. In the table, Go types
 such as `Currency` and constants such as `VTR8` belong to `opcda`. Use the
 named constants from [vartype.go](../vartype.go) in application code.
 
@@ -93,7 +94,8 @@ history := opcda.Array{
 }
 ```
 
-Pass the array as the value to [`WriteItem` or `WriteItems`](usage.md#writing-values).
+For [group writes](usage.md#writing-values), wrap this array in a `Variant`
+with type `opcda.VTArray | opcda.VTR8`.
 
 - The length of `Values` must equal the product of all dimension counts.
   Nil `Bounds` and nil `Values` together represent a null array. A dimension

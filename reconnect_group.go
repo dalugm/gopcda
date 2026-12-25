@@ -59,7 +59,7 @@ func (g *groupRegistration) restore(ctx context.Context, c connection) error {
 	// A failure before batching may return no items. Otherwise AddItems
 	// already associates each error with the affected registrations.
 	if err != nil {
-		setItemResults(g.items, g.ids, err)
+		setItemErrors(g.items, g.ids, err)
 	}
 	for _, item := range items {
 		g.items[item.ItemID] = item.Error
@@ -128,6 +128,16 @@ func (g *groupRegistration) forgetItems(results map[string]error) {
 	g.ids = slices.DeleteFunc(g.ids, func(id string) bool { _, ok := g.items[id]; return !ok })
 }
 
+// Keep the server's registration failure alongside the local missing-item error.
+func (g *groupRegistration) itemError(id string, err error) error {
+	if errors.Is(err, ErrItemNotRegistered) {
+		if cause := g.items[id]; cause != nil {
+			return errors.Join(err, cause)
+		}
+	}
+	return err
+}
+
 func (g *groupRegistration) readItems(
 	ctx context.Context,
 	c connection,
@@ -137,9 +147,7 @@ func (g *groupRegistration) readItems(
 	results, err := c.readItems(ctx, g.id, ids, cache)
 	for i := range results {
 		v := &results[i]
-		if cause := g.items[v.ItemID]; cause != nil && errors.Is(v.Error, ErrItemNotRegistered) {
-			v.Error = errors.Join(v.Error, cause)
-		}
+		v.Error = g.itemError(v.ItemID, v.Error)
 	}
 	return results, err
 }

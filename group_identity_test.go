@@ -66,8 +66,8 @@ func TestRemovedGroupRejectsOperationsAfterServerHandleReuse(t *testing.T) {
 			return err
 		},
 		"write copied group": func() error {
-			out, err := copyOfOld.WriteItems(t.Context(), map[string]any{"A": float32(7)})
-			if !errors.Is(out["A"].Error, ErrWriteNotAttempted) || !errors.Is(out["A"].Error, ErrGroupClosed) {
+			out, err := copyOfOld.WriteItems(t.Context(), []WriteRequest{{ItemID: "A", Variant: Variant{Type: VTR4, Value: float32(7)}}})
+			if !errors.Is(out[0].Error, ErrWriteNotAttempted) || !errors.Is(out[0].Error, ErrGroupClosed) {
 				return fmt.Errorf("removed group lost the unsent write outcome: %v", out)
 			}
 			return err
