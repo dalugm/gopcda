@@ -13,7 +13,7 @@ import (
 
 type variantDepthKey struct{}
 
-func variantContext(ctx context.Context, vt uint16) (context.Context, error) {
+func variantContext(ctx context.Context, vt VariantType) (context.Context, error) {
 	depth, _ := ctx.Value(variantDepthKey{}).(int)
 	if depth >= maxVariantLevels {
 		return nil, errVariantNesting
@@ -28,8 +28,8 @@ func variantContext(ctx context.Context, vt uint16) (context.Context, error) {
 	return context.WithValue(ctx, ndr.SizeInfo, struct{}{}), nil
 }
 
-func variantTag(vt uint16) uint32 {
-	if vt&VTArray != 0 {
+func variantTag(vt VariantType) uint32 {
+	if vt.IsArray() {
 		return uint32(vt & (VTArray | VTByRef))
 	}
 	return uint32(vt)
@@ -40,14 +40,15 @@ func marshalWriteVariant(ctx context.Context, w ndr.Writer, v *oaut.Variant) err
 	if v == nil {
 		return errors.New("missing VARIANT")
 	}
-	ctx, err := variantContext(ctx, v.VT)
+	vt := VariantType(v.VT)
+	ctx, err := variantContext(ctx, vt)
 	if err != nil {
 		return err
 	}
-	if v.VT != VTEmpty && v.VT != VTNull && (v.VarUnion == nil || v.VarUnion.Value == nil) {
+	if vt != VTEmpty && vt != VTNull && (v.VarUnion == nil || v.VarUnion.Value == nil) {
 		return errors.New("missing VARIANT payload")
 	}
-	if v.VT&VTByRef == 0 {
+	if !vt.IsByRef() {
 		err = v.MarshalNDR(ctx, valueWriter{Writer: w, ctx: ctx})
 	} else {
 		err = marshalByRefVariant(ctx, w, v)
@@ -72,14 +73,15 @@ func marshalByRefVariant(ctx context.Context, w ndr.Writer, v *oaut.Variant) err
 	if err := w.WriteUnionAlign(8); err != nil {
 		return err
 	}
-	if err := w.WriteSwitch(variantTag(v.VT)); err != nil {
+	vt := VariantType(v.VT)
+	if err := w.WriteSwitch(variantTag(vt)); err != nil {
 		return err
 	}
 	if err := w.WriteUnionAlign(8); err != nil {
 		return err
 	}
 	return w.WritePointer(v, ndr.MarshalNDRFunc(func(_ context.Context, target ndr.Writer) error {
-		if v.VT != VTByRef|VTVariant {
+		if vt != VTByRef|VTVariant {
 			return v.VarUnion.Value.MarshalNDR(ctx, valueWriter{Writer: target, ctx: ctx})
 		}
 		inner, ok := v.VarUnion.GetValue().(*oaut.Variant)
@@ -114,19 +116,20 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 	if err := r.ReadSwitch(&tag); err != nil {
 		return err
 	}
-	if tag != variantTag(v.VT) {
+	vt := VariantType(v.VT)
+	if tag != variantTag(vt) {
 		return fmt.Errorf("VARIANT type 0x%04x disagrees with union tag 0x%x", v.VT, tag)
 	}
 	if err := r.ReadUnionAlign(8); err != nil {
 		return err
 	}
-	ctx, err := variantContext(ctx, v.VT)
+	ctx, err := variantContext(ctx, vt)
 	if err != nil {
 		return err
 	}
 	// Consume known COM payloads so unsupported values fail per item, after the
 	// response's HRESULT array is available. This does not expose or invoke them.
-	switch v.VT {
+	switch vt {
 	case VTDispatch:
 		v.VarUnion.Value = &oaut.Variant_VarUnion_IDispatch{}
 	case VTUnknown:
@@ -144,11 +147,11 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 		}
 		return r.ReadDeferred()
 	}
-	base := v.VT &^ VTByRef
+	base := vt &^ VTByRef
 	body := ndr.UnmarshalNDRFunc(func(ctx context.Context, r ndr.Reader) error {
 		switch base {
 		case VTEmpty, VTNull:
-			if v.VT&VTByRef != 0 {
+			if vt.IsByRef() {
 				return errors.New("EMPTY/NULL cannot be BYREF")
 			}
 			return nil
@@ -173,7 +176,7 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 		case VTBool:
 			v.VarUnion.Value = &oaut.Variant_VarUnion_Bool{}
 		case VTVariant:
-			if v.VT&VTByRef == 0 {
+			if !vt.IsByRef() {
 				return errors.New("VT_VARIANT requires BYREF")
 			}
 			value := &oaut.Variant_VarUnion_VariantPtr{}
@@ -205,7 +208,7 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 		case VTUint:
 			v.VarUnion.Value = &oaut.Variant_VarUnion_Uint{}
 		default:
-			if base&VTArray == 0 {
+			if !base.IsArray() {
 				return fmt.Errorf("unsupported VARIANT type 0x%04x", v.VT)
 			}
 			elementType := base &^ VTArray
@@ -219,7 +222,7 @@ func unmarshalReadVariant(ctx context.Context, r ndr.Reader, v *oaut.Variant) er
 		}
 		return v.VarUnion.Value.UnmarshalNDR(ctx, valueReader{Reader: r, ctx: ctx})
 	})
-	if v.VT&VTByRef != 0 {
+	if vt.IsByRef() {
 		var present *byte
 		err = r.ReadPointer(
 			&present,

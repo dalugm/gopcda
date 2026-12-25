@@ -178,6 +178,7 @@ IDs produce an array in input order. A successful sample can look like this.
   "itemId": "Pump.Speed",
   "value": 12.5,
   "type": "float32",
+  "variantType": "VT_R4",
   "quality": "0x00C0",
   "qualityClass": "good",
   "qualityDescription": "Good",
@@ -185,6 +186,11 @@ IDs produce an array in input order. A successful sample can look like this.
   "timestampMs": 1767225600000
 }
 ```
+
+`variantType` identifies the OPC type returned by the server, including
+`VT_ARRAY` and `VT_BYREF` flags. `type` describes the decoded value.
+For example, `VT_INT` and `VT_I4` both decode to `int32`. `VT_EMPTY` and
+`VT_NULL` both have a JSON `null` value and a `type` of `"<nil>"`.
 
 For scripts, test `qualityClass == "good"` or mask the parsed quality word
 with `(code & 0xC0) == 0xC0`. Other classes are `uncertain`, `bad` and
@@ -242,13 +248,15 @@ A property row for read/write access might look like this.
   "name": "Item Access Rights",
   "dataType": "0x0003",
   "dataTypeName": "VT_I4 (int32)",
+  "variantType": "VT_I4",
   "value": 3,
   "accessRights": ["read", "write"]
 }
 ```
 
-`dataTypeName` describes the property's value. The CLI keeps the numeric
-`value` alongside annotations for [standard properties](usage.md#item-properties).
+`dataType` and `dataTypeName` describe the advertised type. On a successful
+read, `variantType` shows the actual VARTYPE and `value` holds the decoded
+payload. The CLI adds annotations for [standard properties](usage.md#item-properties).
 
 - Property 1 adds `canonicalTypeName` for the point's type. A value of 4
   means `VT_R4 (float32)` even if the property uses `VT_I2`.
@@ -280,7 +288,20 @@ go run ./cmd/opcda write 'Test.Speed' 12.5 float32
 | `empty`, `null` | Pass `""` for empty and `null` for null |
 
 [Arrays and BYREF values](values.md#arrays) require the Go API.
-The confirmation includes `"acknowledged": true` and the requested value.
+The confirmation uses the same `value`, `type` and `variantType` fields
+as [read](#read). They describe the request. For example, writing `42` with
+type `int` produces the following confirmation.
+
+```json
+{
+  "itemId": "Test.Counter",
+  "value": 42,
+  "type": "int32",
+  "variantType": "VT_INT",
+  "acknowledged": true
+}
+```
+
 `"clamped": true` means the server limited the output. Clamping alone
 returns exit status zero. The command never performs automatic readback.
 

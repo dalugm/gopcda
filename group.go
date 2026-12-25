@@ -15,12 +15,21 @@ type Group struct {
 	registration *groupRegistration
 }
 
-// Access rights reported by an OPC DA server. Combine these bits to describe
-// an item that supports both reading and writing.
+// AccessRights is the server-advertised access mask for an item. It preserves
+// unknown bits. The server decides whether to allow each operation.
+type AccessRights uint32
+
+// The server can advertise read and write access independently.
 const (
-	AccessRead  uint32 = 0x01
-	AccessWrite uint32 = 0x02
+	AccessRead  AccessRights = 0x01
+	AccessWrite AccessRights = 0x02
 )
+
+// CanRead reports whether the server advertises read access.
+func (r AccessRights) CanRead() bool { return r&AccessRead != 0 }
+
+// CanWrite reports whether the server advertises write access.
+func (r AccessRights) CanWrite() bool { return r&AccessWrite != 0 }
 
 // Item represents an OPC DA item within a group. Handles and metadata are valid
 // only when Error is nil. Metadata reflects the successful AddItems response;
@@ -31,8 +40,8 @@ type Item struct {
 	ItemID        string
 	ClientHandle  uint32
 	ServerHandle  uint32
-	CanonicalType uint16 // Server-declared VARTYPE; use the VT constants to interpret it.
-	AccessRights  uint32 // Server-declared bitmask of AccessRead and AccessWrite; unknown bits are preserved.
+	CanonicalType VariantType // Server-declared VARTYPE at registration.
+	AccessRights  AccessRights
 }
 
 // AddItems registers items and returns a snapshot for each requested ItemID

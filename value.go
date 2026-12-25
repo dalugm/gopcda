@@ -2,14 +2,11 @@ package opcda
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math/big"
 	"strings"
-	"time"
 
 	"github.com/dalugm/gopcda/internal/automation"
-	"github.com/oiweiwei/go-msrpc/msrpc/dcom/oaut"
 )
 
 // Currency is an exact VT_CY value in units of 1/10000. JSON uses a decimal
@@ -75,119 +72,12 @@ func fixedDecimal(n *big.Int, scale int) string {
 // ErrorCode is a VT_ERROR data value, not an RPC or per-item operation failure.
 type ErrorCode uint32
 
-// Variant requests an explicit Automation VARTYPE when writing. Primitive Go
-// inputs remain supported. EMPTY/NULL require nil; INT/UINT use int32/uint32.
+// Variant pairs an Automation VARTYPE with its decoded Go value. Use it
+// directly in WriteItem or as WriteRequest.Variant in WriteItems.
+// VTEmpty and VTNull both carry nil. VTInt and VTUint carry int32 and uint32.
+// VTArray values carry an Array. VTByRef preserves a snapshot of the target,
+// with a nested Variant only for VTByRef | VTVariant.
 type Variant struct {
-	Type  uint16 `json:"type"`
-	Value any    `json:"value"`
-}
-
-func writeExtendedValue(value any, depth int) (*oaut.Variant, error) {
-	v := &oaut.Variant{Size: 3, VarUnion: &oaut.Variant_VarUnion{}}
-	switch x := value.(type) {
-	case Array:
-		a, err := writeArray(x, depth)
-		if err != nil {
-			return nil, err
-		}
-		v.VT = VTArray | x.ElementType
-		v.VarUnion.Value = &oaut.Variant_VarUnion_SafeArray{SafeArray: a}
-	case Currency:
-		v.VT = VTCY
-		v.Size = 4
-		v.VarUnion.Value = &oaut.Variant_VarUnion_Currency{
-			Currency: &oaut.Currency{Int64: int64(x)},
-		}
-	case Decimal:
-		if x.Scale > automation.MaxDecimalScale {
-			return nil, errDecimalScale
-		}
-		var sign uint8
-		if x.Negative {
-			sign = decimalNegativeSign
-		}
-		v.VT = VTDecimal
-		v.Size = 5
-		v.VarUnion.Value = &oaut.Variant_VarUnion_Decimal{
-			Decimal: &oaut.Decimal{Hi32: x.Hi, Lo64: x.Lo, Scale: x.Scale, Sign: sign},
-		}
-	case ErrorCode:
-		v.VT = VTError
-		v.VarUnion.Value = &oaut.Variant_VarUnion_HResult{HResult: int32(x)}
-	case time.Time:
-		date, err := dateAutomation(x)
-		if err != nil {
-			return nil, err
-		}
-		v.VT = VTDate
-		v.Size = 4
-		v.VarUnion.Value = &oaut.Variant_VarUnion_Date{Date: date}
-	case Variant:
-		if x.Type&VTByRef != 0 {
-			base := x.Type &^ VTByRef
-			if base == VTVariant {
-				nested, ok := x.Value.(Variant)
-				if !ok {
-					return nil, errors.New("VT_VARIANT|VT_BYREF requires Variant")
-				}
-				inner, err := writeVariantDepth(nested, depth+1)
-				if err != nil {
-					return nil, err
-				}
-				v.VT = x.Type
-				v.VarUnion.Value = &oaut.Variant_VarUnion_VariantPtr{VariantPtr: inner}
-				return v, nil
-			}
-			if base == VTEmpty || base == VTNull {
-				return nil, errors.New("EMPTY/NULL cannot be BYREF")
-			}
-			inner, err := writeVariantDepth(Variant{Type: base, Value: x.Value}, depth)
-			if err != nil {
-				return nil, err
-			}
-			inner.VT = x.Type
-			return inner, nil
-		}
-		switch x.Type {
-		case VTEmpty, VTNull:
-			if x.Value != nil {
-				return nil, errors.New("EMPTY/NULL require nil")
-			}
-			v.VT = x.Type
-		case VTInt:
-			n, ok := x.Value.(int32)
-			if !ok {
-				return nil, errors.New("VT_INT requires int32")
-			}
-			v.VT = VTInt
-			v.VarUnion.Value = &oaut.Variant_VarUnion_Int{Int: n}
-		case VTUint:
-			n, ok := x.Value.(uint32)
-			if !ok {
-				return nil, errors.New("VT_UINT requires uint32")
-			}
-			v.VT = VTUint
-			v.VarUnion.Value = &oaut.Variant_VarUnion_Uint{Uint: n}
-		default:
-			switch payload := x.Value.(type) {
-			case Variant:
-				return nil, errors.New("nested scalar VARIANT is invalid")
-			case Array:
-				if vt := VTArray | payload.ElementType; x.Type != vt {
-					return nil, fmt.Errorf("value type 0x%04x does not match 0x%04x", vt, x.Type)
-				}
-			}
-			var err error
-			v, err = writeVariantDepth(x.Value, depth)
-			if err != nil {
-				return nil, err
-			}
-			if v.VT != x.Type {
-				return nil, fmt.Errorf("value type 0x%04x does not match 0x%04x", v.VT, x.Type)
-			}
-		}
-	default:
-		return nil, fmt.Errorf("unsupported write type %T", value)
-	}
-	return v, nil
+	Type  VariantType `json:"type"`
+	Value any         `json:"value"`
 }

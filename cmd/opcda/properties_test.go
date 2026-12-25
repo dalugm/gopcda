@@ -45,7 +45,12 @@ func TestPropertiesExplainCanonicalTypeAndQuality(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
 			err := printProperties(&out, "Pump.Value", []opcda.ItemProperty{
-				{ID: tt.id, DataType: opcda.VTI2, Value: tt.value, Error: tt.err},
+				{
+					ID:       tt.id,
+					DataType: opcda.VTI2,
+					Variant:  opcda.Variant{Type: opcda.VTI2, Value: tt.value},
+					Error:    tt.err,
+				},
 			})
 			if !errors.Is(err, tt.err) {
 				t.Fatalf("lost property error: %v", err)
@@ -75,9 +80,35 @@ func TestPropertiesExplainCanonicalTypeAndQuality(t *testing.T) {
 	}
 }
 
+func TestPropertiesDistinguishAdvertisedAndReturnedTypes(t *testing.T) {
+	var out bytes.Buffer
+	err := printProperties(&out, "Pump.Value", []opcda.ItemProperty{
+		{ID: 2, DataType: opcda.VTI4, Variant: opcda.Variant{Type: opcda.VTInt, Value: int32(7)}},
+		{
+			ID:       5,
+			DataType: opcda.VTI4,
+			Variant:  opcda.Variant{Type: opcda.VTByRef | opcda.VTI4, Value: int32(1)},
+		},
+		{ID: 100, DataType: opcda.VTBSTR, Variant: opcda.Variant{Type: opcda.VTNull}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Properties []propertyOutput }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || len(got.Properties) != 3 {
+		t.Fatalf("properties = %s, error = %v", out.String(), err)
+	}
+	a, b, c := got.Properties[0], got.Properties[1], got.Properties[2]
+	if a.DataTypeName != "VT_I4 (int32)" || a.VariantType != "VT_INT" || string(a.Value) != "7" ||
+		b.VariantType != "VT_BYREF | VT_I4" || string(b.Value) != "1" || len(b.AccessRights) != 1 || b.AccessRights[0] != "read" ||
+		c.VariantType != "VT_NULL" || string(c.Value) != "null" {
+		t.Fatalf("lost property type or payload: %s", out.String())
+	}
+}
+
 func TestPropertiesDescribeTypesEvenWhenValuesAreUnavailable(t *testing.T) {
 	types := []struct {
-		code       uint16
+		code       opcda.VariantType
 		wire, name string
 	}{
 		{opcda.VTEmpty, "0x0000", "VT_EMPTY (empty)"},
@@ -116,7 +147,7 @@ func TestPropertiesDescribeTypesEvenWhenValuesAreUnavailable(t *testing.T) {
 	}
 	for i, property := range result.Properties {
 		if property.DataType != types[i].wire || property.DataTypeName != types[i].name ||
-			string(property.Value) != "null" || property.Error != propertyErr.Error() {
+			property.VariantType != "" || string(property.Value) != "null" || property.Error != propertyErr.Error() {
 			t.Fatalf("incorrect type metadata or lost failure: %+v", property)
 		}
 	}
@@ -149,10 +180,15 @@ func TestPropertiesCommandExplainsAccessRights(t *testing.T) {
 					ID:       5,
 					Name:     "Item Access Rights",
 					DataType: opcda.VTI4,
-					Value:    tt.value,
+					Variant:  opcda.Variant{Type: opcda.VTI4, Value: tt.value},
 					Error:    tt.err,
 				},
-				{ID: 2, Name: "Item Value", DataType: opcda.VTI4, Value: int32(3)},
+				{
+					ID:       2,
+					Name:     "Item Value",
+					DataType: opcda.VTI4,
+					Variant:  opcda.Variant{Type: opcda.VTI4, Value: int32(3)},
+				},
 			}}
 			var out, diag bytes.Buffer
 			err := run(t.Context(), []string{"properties", "Pump.Value"}, func(k string) string {
@@ -191,8 +227,18 @@ func TestPropertiesCommandExplainsAccessRights(t *testing.T) {
 func TestPropertiesKeepDescriptionWhenAnotherValueCannotBeJSONEncoded(t *testing.T) {
 	var out bytes.Buffer
 	err := printProperties(&out, "Pump.Value", []opcda.ItemProperty{
-		{ID: 101, Name: "Item Description", DataType: 8, Value: "Pump speed"},
-		{ID: 2, Name: "Value", DataType: 5, Value: math.NaN()},
+		{
+			ID:       101,
+			Name:     "Item Description",
+			DataType: 8,
+			Variant:  opcda.Variant{Type: opcda.VTBSTR, Value: "Pump speed"},
+		},
+		{
+			ID:       2,
+			Name:     "Value",
+			DataType: 5,
+			Variant:  opcda.Variant{Type: opcda.VTR8, Value: math.NaN()},
+		},
 	})
 	var got struct {
 		DescriptionStatus string
@@ -233,8 +279,8 @@ func TestPropertiesCommandReportsDescriptionStates(t *testing.T) {
 		failed       bool
 	}{
 		{"missing", "notProvided", nil, false},
-		{"empty", "empty", []opcda.ItemProperty{{ID: 101, Name: "Item Description", DataType: 8, Value: ""}}, false},
-		{"available", "available", []opcda.ItemProperty{{ID: 101, Name: "Item Description", DataType: 8, Value: "\u6d41\u91cf"}}, false},
+		{"empty", "empty", []opcda.ItemProperty{{ID: 101, Name: "Item Description", DataType: 8, Variant: opcda.Variant{Type: opcda.VTBSTR, Value: ""}}}, false},
+		{"available", "available", []opcda.ItemProperty{{ID: 101, Name: "Item Description", DataType: 8, Variant: opcda.Variant{Type: opcda.VTBSTR, Value: "\u6d41\u91cf"}}}, false},
 		{"failure", "error", []opcda.ItemProperty{{ID: 101, Name: "Item Description", DataType: 8, Error: errors.New("access denied")}}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -302,7 +348,7 @@ func TestPropertiesCommandKeepsResultsOnCleanupFailure(t *testing.T) {
 		{name: "read failed"},
 		{name: "empty result", properties: []opcda.ItemProperty{}},
 		{name: "partial property failure", properties: []opcda.ItemProperty{
-			{ID: 101, Name: "Item Description", DataType: opcda.VTBSTR, Value: "Pump speed"},
+			{ID: 101, Name: "Item Description", DataType: opcda.VTBSTR, Variant: opcda.Variant{Type: opcda.VTBSTR, Value: "Pump speed"}},
 			{ID: 100, Name: "EU Units", DataType: opcda.VTBSTR, Error: propertyErr},
 		}},
 	} {

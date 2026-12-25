@@ -16,21 +16,21 @@ import (
 func TestScalarWriteParsing(t *testing.T) {
 	for _, tc := range []struct {
 		kind, text string
-		want       any
+		want       opcda.Variant
 	}{
-		{"bool", "true", true},
-		{"bool", "false", false},
-		{"int8", "-128", int8(-128)},
-		{"int16", "-32768", int16(-32768)},
-		{"int32", "-2147483648", int32(math.MinInt32)},
-		{"int32", "1", int32(1)},
-		{"int64", "-9223372036854775808", int64(math.MinInt64)},
-		{"uint8", "255", uint8(255)},
-		{"uint16", "65535", uint16(65535)},
-		{"uint32", "4294967295", uint32(math.MaxUint32)},
-		{"uint64", "18446744073709551615", uint64(math.MaxUint64)},
-		{"string", "", ""},
-		{"string", " a\x00b\U0001f680 ", " a\x00b\U0001f680 "},
+		{"bool", "true", opcda.Variant{Type: opcda.VTBool, Value: true}},
+		{"bool", "false", opcda.Variant{Type: opcda.VTBool, Value: false}},
+		{"int8", "-128", opcda.Variant{Type: opcda.VTI1, Value: int8(-128)}},
+		{"int16", "-32768", opcda.Variant{Type: opcda.VTI2, Value: int16(-32768)}},
+		{"int32", "-2147483648", opcda.Variant{Type: opcda.VTI4, Value: int32(math.MinInt32)}},
+		{"int32", "1", opcda.Variant{Type: opcda.VTI4, Value: int32(1)}},
+		{"int64", "-9223372036854775808", opcda.Variant{Type: opcda.VTI8, Value: int64(math.MinInt64)}},
+		{"uint8", "255", opcda.Variant{Type: opcda.VTUI1, Value: uint8(255)}},
+		{"uint16", "65535", opcda.Variant{Type: opcda.VTUI2, Value: uint16(65535)}},
+		{"uint32", "4294967295", opcda.Variant{Type: opcda.VTUI4, Value: uint32(math.MaxUint32)}},
+		{"uint64", "18446744073709551615", opcda.Variant{Type: opcda.VTUI8, Value: uint64(math.MaxUint64)}},
+		{"string", "", opcda.Variant{Type: opcda.VTBSTR, Value: ""}},
+		{"string", " a\x00b\U0001f680 ", opcda.Variant{Type: opcda.VTBSTR, Value: " a\x00b\U0001f680 "}},
 	} {
 		got, err := parseWriteValue(tc.text, tc.kind)
 		if err != nil || got != tc.want {
@@ -40,7 +40,11 @@ func TestScalarWriteParsing(t *testing.T) {
 	for _, tc := range [][2]string{
 		{"int8", "128"},
 		{"int8", "-129"},
+		{"int16", "32768"},
+		{"int32", "-2147483649"},
 		{"uint8", "256"},
+		{"uint16", "65536"},
+		{"uint32", "4294967296"},
 		{"uint64", "-1"},
 		{"uint64", "18446744073709551616"},
 		{"int64", "9223372036854775808"},
@@ -51,6 +55,52 @@ func TestScalarWriteParsing(t *testing.T) {
 		if _, err := parseWriteValue(tc[1], tc[0]); err == nil {
 			t.Fatalf("accepted %v", tc)
 		}
+	}
+}
+
+func TestReadAndWriteValueFields(t *testing.T) {
+	for _, tt := range []struct {
+		kind, text, typeName, variantType, jsonValue string
+	}{
+		{"int", "42", "int32", "VT_INT", "42"},
+		{"int32", "42", "int32", "VT_I4", "42"},
+		{"uint", "42", "uint32", "VT_UINT", "42"},
+		{"uint32", "42", "uint32", "VT_UI4", "42"},
+		{"empty", "", "<nil>", "VT_EMPTY", "null"},
+		{"null", "null", "<nil>", "VT_NULL", "null"},
+		{"decimal", "12.50", "opcda.Decimal", "VT_DECIMAL", `"12.50"`},
+	} {
+		t.Run(tt.kind, func(t *testing.T) {
+			v, err := parseWriteValue(tt.text, tt.kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var read, write bytes.Buffer
+			srv := &fakeServer{}
+			if err := runWrite(t.Context(), srv, "A", v, &write); err != nil {
+				t.Fatal(err)
+			}
+			if srv.writes != 1 || srv.written != v {
+				t.Fatalf("writes=%d value=%#v, want %+v", srv.writes, srv.written, v)
+			}
+			if err := printResult(&read, &opcda.ReadResult{ItemID: "A", Variant: v}); err != nil {
+				t.Fatal(err)
+			}
+			for _, out := range []*bytes.Buffer{&read, &write} {
+				var row struct {
+					Value       json.RawMessage `json:"value"`
+					Type        string          `json:"type"`
+					VariantType string          `json:"variantType"`
+				}
+				if err := json.Unmarshal(out.Bytes(), &row); err != nil {
+					t.Fatal(err)
+				}
+				if row.Type != tt.typeName || row.VariantType != tt.variantType ||
+					string(row.Value) != tt.jsonValue {
+					t.Fatalf("unexpected value fields: %s", out)
+				}
+			}
+		})
 	}
 }
 
@@ -97,10 +147,10 @@ func TestFloatWriteCommand(t *testing.T) {
 			t.Fatalf("%+v %v", f, err)
 		}
 		if kind == "float32" {
-			if f.written != float32(12.5) {
+			if f.written != (opcda.Variant{Type: opcda.VTR4, Value: float32(12.5)}) {
 				t.Fatal(f.written)
 			}
-		} else if f.written != float64(12.5) {
+		} else if f.written != (opcda.Variant{Type: opcda.VTR8, Value: float64(12.5)}) {
 			t.Fatal(f.written)
 		}
 		if !strings.Contains(out.String(), `"acknowledged":true`) {

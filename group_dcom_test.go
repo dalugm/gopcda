@@ -45,7 +45,7 @@ func (c *batchConn) Invoke(
 		r.errors = make([]int32, len(req.Server))
 		r.states = make([]*binding.ItemState, len(req.Server))
 		for i, h := range req.Server {
-			v, _ := writeVariant(float32(h))
+			v, _ := writeVariant(Variant{Type: VTR4, Value: float32(h)})
 			r.states[i] = &binding.ItemState{
 				DataValue: v,
 				Quality:   0xc0,
@@ -103,7 +103,7 @@ func TestPersistentReadBatches(t *testing.T) {
 			before := wire.calls.Load()
 			values, err := c.readItems(t.Context(), 1, ids, true)
 			if err != nil || len(values) != len(ids) ||
-				values[len(ids)-1].Value != float32(len(ids)) {
+				values[len(ids)-1].Variant != (Variant{Type: VTR4, Value: float32(len(ids))}) {
 				t.Fatalf("values=%d err=%v", len(values), err)
 			}
 			if got := wire.calls.Load() - before; got != tt.calls {

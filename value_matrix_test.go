@@ -12,7 +12,7 @@ import (
 	syncio "github.com/oiweiwei/go-opcda/opc/opcda/iopcsyncio/v0"
 )
 
-func valueRoundTrip(t *testing.T, value any) any {
+func valueRoundTrip(t *testing.T, value Variant) Variant {
 	t.Helper()
 	v, err := writeVariant(value)
 	if err != nil {
@@ -49,17 +49,46 @@ func unmarshalTestVariant(wire []byte) (*oaut.Variant, error) {
 	return &decoded, err
 }
 
-func decodeTestVariant(wire []byte) (any, error) {
+func decodeTestVariant(wire []byte) (Variant, error) {
 	v, err := unmarshalTestVariant(wire)
 	if err != nil {
-		return nil, err
+		return Variant{}, err
 	}
-	return scalarValue(v)
+	return readVariant(v, 0)
+}
+
+func BenchmarkWriteVariant(b *testing.B) {
+	const count = 512
+	array := Array{
+		ElementType: VTR4,
+		Bounds:      []ArrayBound{{Count: count}},
+		Values:      make([]any, count),
+	}
+	for i := range array.Values {
+		array.Values[i] = float32(i)
+	}
+	for _, tc := range []struct {
+		name  string
+		value Variant
+	}{
+		{"Float32", Variant{Type: VTR4, Value: float32(1)}},
+		{"Float32Array512", Variant{Type: VTArray | VTR4, Value: array}},
+		{"ByRefFloat32Array512", Variant{Type: VTByRef | VTArray | VTR4, Value: array}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := writeVariant(tc.value); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestArrayAndReferenceTypeMatrix(t *testing.T) {
 	for _, tt := range []struct {
-		vt    uint16
+		vt    VariantType
 		value any
 	}{
 		{16, int8(-128)},
@@ -81,12 +110,13 @@ func TestArrayAndReferenceTypeMatrix(t *testing.T) {
 		{23, uint32(7)},
 	} {
 		a := Array{ElementType: tt.vt, Bounds: []ArrayBound{{Count: 1}}, Values: []any{tt.value}}
-		if got := valueRoundTrip(t, a); !reflect.DeepEqual(got, a) {
-			t.Fatalf("array %x: got=%#v want=%#v", tt.vt, got, a)
+		got := valueRoundTrip(t, Variant{Type: VTArray | a.ElementType, Value: a})
+		if got.Type != VTArray|tt.vt || !reflect.DeepEqual(got.Value, a) {
+			t.Fatalf("array %s: got=%#v want=%#v", tt.vt, got, a)
 		}
 		v := Variant{Type: tt.vt | 0x4000, Value: tt.value}
 		if got := valueRoundTrip(t, v); !reflect.DeepEqual(got, v) {
-			t.Fatalf("reference %x: got=%#v want=%#v", tt.vt, got, v)
+			t.Fatalf("reference %s: got=%#v want=%#v", tt.vt, got, v)
 		}
 	}
 	inner := Array{ElementType: 8, Bounds: []ArrayBound{{Count: 2}}, Values: []any{"", "nested"}}
@@ -95,7 +125,8 @@ func TestArrayAndReferenceTypeMatrix(t *testing.T) {
 		{ElementType: 3, Bounds: []ArrayBound{{Count: 0}}, Values: []any{}},
 		{ElementType: 12, Bounds: []ArrayBound{{Count: 3}}, Values: []any{Variant{Type: 0x2008, Value: inner}, Variant{Type: 0x4003, Value: int32(2)}, Variant{Type: 1}}},
 	} {
-		if got := valueRoundTrip(t, a); !reflect.DeepEqual(got, a) {
+		got := valueRoundTrip(t, Variant{Type: VTArray | a.ElementType, Value: a})
+		if got.Type != VTArray|a.ElementType || !reflect.DeepEqual(got.Value, a) {
 			t.Fatalf("got=%#v want=%#v", got, a)
 		}
 	}
@@ -106,6 +137,8 @@ func TestExactValueJSON(t *testing.T) {
 		value any
 		want  string
 	}{
+		{Variant{Type: VTInt, Value: int32(7)}, `{"type":22,"value":7}`},
+		{AccessRead | AccessWrite, "3"},
 		{Currency(-9223372036854775808), `"-922337203685477.5808"`},
 		{Decimal{Hi: 0xffffffff, Lo: 0xffffffffffffffff, Scale: 28}, `"7.9228162514264337593543950335"`},
 		{Decimal{Negative: true, Scale: 2}, `"-0.00"`},
@@ -121,11 +154,18 @@ func TestExactValueJSON(t *testing.T) {
 }
 
 func TestBatchWriteExtendedValues(t *testing.T) {
-	values := []any{
-		Array{ElementType: 8, Bounds: []ArrayBound{{Count: 2}}, Values: []any{"a\x00b", ""}},
-		Decimal{Lo: 12345, Scale: 2},
-		Variant{Type: 0x4003, Value: int32(-7)},
-		"tail",
+	values := []Variant{
+		{
+			Type: VTArray | VTBSTR,
+			Value: Array{
+				ElementType: VTBSTR,
+				Bounds:      []ArrayBound{{Count: 2}},
+				Values:      []any{"a\x00b", ""},
+			},
+		},
+		{Type: VTDecimal, Value: Decimal{Lo: 12345, Scale: 2}},
+		{Type: VTByRef | VTI4, Value: int32(-7)},
+		{Type: VTBSTR, Value: "tail"},
 	}
 	request := &batchWriteRequest{}
 	for i, value := range values {
@@ -154,9 +194,10 @@ func TestBatchWriteExtendedValues(t *testing.T) {
 		t.Fatal("lost write handles or values")
 	}
 	for i, v := range decoded.ItemValues {
-		got, err := scalarValue(v)
-		if err != nil || !reflect.DeepEqual(got, values[i]) {
-			t.Fatalf("item %d got=%#v want=%#v error=%v", i, got, values[i], err)
+		got, err := readVariant(v, 0)
+		want := values[i]
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("item %d got=%#v want=%#v error=%v", i, got, want, err)
 		}
 	}
 }

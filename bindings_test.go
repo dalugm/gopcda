@@ -21,7 +21,8 @@ func TestBindingsReadRepeatedPointerMarkers(t *testing.T) {
 			t.Fatalf("offset %d: %v", offset, err)
 		}
 		got, err := response.singleResult("test")
-		if err != nil || got.Value != float32(12.5) || got.Quality != 0xc0 ||
+		if err != nil || got.Variant != (Variant{Type: VTR4, Value: float32(12.5)}) ||
+			got.Quality != 0xc0 ||
 			got.SourceTimestamp != time.Unix(0, 0).UTC() {
 			t.Fatalf("offset %d: got %+v, err=%v", offset, got, err)
 		}
@@ -29,7 +30,7 @@ func TestBindingsReadRepeatedPointerMarkers(t *testing.T) {
 }
 
 func TestBindingsPreserveEmptyBSTR(t *testing.T) {
-	value, err := writeVariant("")
+	value, err := writeVariant(Variant{Type: VTBSTR, Value: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +55,7 @@ func TestBindingsPreserveEmptyBSTR(t *testing.T) {
 
 func TestBindingsReadLengthCountedBSTR(t *testing.T) {
 	for _, text := range []string{"", "a\x00", "\x00", "a\x00b", "\U0001f680"} {
-		value, err := writeVariant(text)
+		value, err := writeVariant(Variant{Type: VTBSTR, Value: text})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +79,8 @@ func TestBindingsReadLengthCountedBSTR(t *testing.T) {
 			t.Fatalf("%q: %v", text, err)
 		}
 		result, err := response.singleResult("A")
-		if err != nil || result.Value != text || result.Quality != 0xc0 ||
+		if err != nil || result.Variant != (Variant{Type: VTBSTR, Value: text}) ||
+			result.Quality != 0xc0 ||
 			result.SourceTimestamp != time.Unix(0, 0).UTC() {
 			t.Fatalf("%q: result=%+v err=%v", text, result, err)
 		}

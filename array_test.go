@@ -1,10 +1,13 @@
 package opcda
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +30,8 @@ func TestArrayRoundTrip(t *testing.T) {
 		{ElementType: 21, Bounds: []ArrayBound{{Count: 2}}, Values: []any{uint64(0), uint64(0xffffffffffffffff)}},
 		{ElementType: 12, Bounds: []ArrayBound{{Count: 2}}, Values: []any{Variant{Type: 14, Value: Decimal{Lo: 12345, Scale: 2}}, Variant{Type: 8, Value: "\u6d41\u91cf"}}},
 	} {
-		if got := valueRoundTrip(t, a); !reflect.DeepEqual(got, a) {
+		got := valueRoundTrip(t, Variant{Type: VTArray | a.ElementType, Value: a})
+		if got.Type != VTArray|a.ElementType || !reflect.DeepEqual(got.Value, a) {
 			t.Fatalf("got=%#v want=%#v", got, a)
 		}
 	}
@@ -49,7 +53,7 @@ func TestArrayWireFixture(t *testing.T) {
 	})
 }
 
-func checkArrayFixture(t *testing.T, fixture string, vt uint16, values []any) {
+func checkArrayFixture(t *testing.T, fixture string, vt VariantType, values []any) {
 	t.Helper()
 	wire, err := hex.DecodeString(fixture)
 	if err != nil {
@@ -61,8 +65,27 @@ func checkArrayFixture(t *testing.T, fixture string, vt uint16, values []any) {
 		Bounds:      []ArrayBound{{Lower: -2, Count: 2}},
 		Values:      values,
 	}
-	if err != nil || !reflect.DeepEqual(got, want) {
+	if err != nil || got.Type != VTArray|vt || !reflect.DeepEqual(got.Value, want) {
 		t.Fatalf("got=%#v err=%v", got, err)
+	}
+	local, err := writeVariant(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	localWire := marshalTestVariant(t, local)
+	if len(localWire) != len(wire) {
+		t.Fatalf("encoded %s array length = %d, want %d", vt, len(localWire), len(wire))
+	}
+	// NDR unique pointers use arbitrary nonzero presence markers for the
+	// outer pointer, SAFEARRAY and data. Compare every other byte exactly.
+	for _, offset := range []int{20, 24, 52} {
+		if binary.LittleEndian.Uint32(localWire[offset:]) == 0 {
+			t.Fatalf("missing pointer at offset %d", offset)
+		}
+		copy(localWire[offset:offset+4], wire[offset:offset+4])
+	}
+	if !bytes.Equal(localWire, wire) {
+		t.Fatalf("encoded %s array = %x, want %x", vt, localWire, wire)
 	}
 	// The upstream codec must read our wire contract and produce
 	// a typed-array response that the local validation layer can consume.
@@ -75,7 +98,7 @@ func checkArrayFixture(t *testing.T, fixture string, vt uint16, values []any) {
 		t.Fatal(err)
 	}
 	got, err = decodeTestVariant(encoded)
-	if err != nil || !reflect.DeepEqual(got, want) {
+	if err != nil || got.Type != VTArray|vt || !reflect.DeepEqual(got.Value, want) {
 		t.Fatalf("upstream array lost values or bounds: got=%#v err=%v", got, err)
 	}
 	for _, mutation := range []struct {
@@ -100,7 +123,7 @@ func TestArrayRepeatedPointerMarkers(t *testing.T) {
 	// markers. Identical nonzero markers still have separate deferred values.
 	for _, tc := range []struct {
 		name   string
-		vt     uint16
+		vt     VariantType
 		values []any
 	}{
 		{"BSTR", VTBSTR, []any{"a", "b"}},
@@ -111,7 +134,7 @@ func TestArrayRepeatedPointerMarkers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want := Array{ElementType: tc.vt, Bounds: []ArrayBound{{Count: 2}}, Values: tc.values}
-			v, err := writeVariant(want)
+			v, err := writeVariant(Variant{Type: VTArray | want.ElementType, Value: want})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -120,7 +143,7 @@ func TestArrayRepeatedPointerMarkers(t *testing.T) {
 				binary.LittleEndian.PutUint32(wire[68:], marker)
 				binary.LittleEndian.PutUint32(wire[72:], marker)
 				got, err := decodeTestVariant(wire)
-				if err != nil || !reflect.DeepEqual(got, want) {
+				if err != nil || got.Type != VTArray|tc.vt || !reflect.DeepEqual(got.Value, want) {
 					t.Fatalf("marker %#x: got %#v, want %#v, err=%v", marker, got, want, err)
 				}
 				if _, err := decodeTestVariant(wire[:len(wire)-1]); err == nil {
@@ -139,9 +162,77 @@ func TestInvalidArraysRejected(t *testing.T) {
 		{ElementType: 3, Bounds: []ArrayBound{{Count: 0xffffffff}}},
 		{ElementType: 3, Bounds: []ArrayBound{{Count: 2, Lower: 0x7fffffff}}},
 	} {
-		if _, err := writeVariant(a); err == nil {
+		if _, err := writeVariant(Variant{Type: VTArray | a.ElementType, Value: a}); err == nil {
 			t.Fatalf("accepted %#v", a)
 		}
+	}
+}
+
+func TestArrayElementValidation(t *testing.T) {
+	for _, tc := range []struct {
+		vt        VariantType
+		good, bad any
+	}{
+		{VTVariant, Variant{Type: VTInt, Value: int32(1)}, int32(2)},
+		{VTVariant, Variant{Type: VTEmpty}, nil},
+		{VTVariant, Variant{Type: VTNull}, Array{ElementType: VTR4}},
+		{VTInt, int32(1), int64(1)},
+		{VTUint, uint32(1), int32(1)},
+		{VTError, ErrorCode(1), uint32(1)},
+		{VTCY, Currency(1), int64(1)},
+		{VTBool, true, int16(-1)},
+		{VTR4, float32(1), float32(math.Inf(-1))},
+		{VTR8, float64(1), math.NaN()},
+		{VTBSTR, "", "\xff"},
+		{VTDate, time.Unix(0, 0), time.Time{}},
+	} {
+		array := Array{
+			ElementType: tc.vt,
+			Bounds:      []ArrayBound{{Count: 2}},
+			Values:      []any{tc.good, tc.bad},
+		}
+		for _, flags := range []VariantType{VTArray, VTByRef | VTArray} {
+			v := Variant{Type: flags | tc.vt, Value: array}
+			if _, err := writeVariant(
+				v,
+			); err == nil ||
+				!strings.Contains(err.Error(), "SAFEARRAY element 1") {
+				t.Errorf("%s with invalid %T: got %v", v.Type, tc.bad, err)
+			}
+		}
+	}
+}
+
+func TestMixedArrayRequiresExplicitVariantsBeforeDispatch(t *testing.T) {
+	c, g, wire := testPersistent()
+	g.items["A"] = registeredItem{handle: 1}
+	server := &Server{ctx: t.Context(), conn: c}
+	group := &Group{server: server, id: 1}
+	a := Array{ElementType: VTVariant, Bounds: []ArrayBound{{Count: 1}}, Values: []any{int32(42)}}
+	v := Variant{Type: VTArray | VTVariant, Value: a}
+	if result, err := server.WriteItem(
+		t.Context(),
+		"A",
+		v,
+	); result != nil ||
+		!errors.Is(err, ErrWriteNotAttempted) {
+		t.Fatalf("single write = %+v, %v", result, err)
+	}
+	results, err := group.WriteItems(t.Context(), []WriteRequest{{ItemID: "A", Variant: v}})
+	if err != nil || len(results) != 1 || !errors.Is(results[0].Error, ErrWriteNotAttempted) ||
+		wire.calls.Load() != 0 {
+		t.Fatalf("group write = %+v, %v, RPCs = %d", results, err, wire.calls.Load())
+	}
+	a.Values = []any{
+		Variant{Type: VTI4, Value: int32(42)},
+		Variant{Type: VTInt, Value: int32(42)},
+		Variant{Type: VTEmpty},
+		Variant{Type: VTNull},
+	}
+	a.Bounds[0].Count = uint32(len(a.Values))
+	v.Value = a
+	if got := valueRoundTrip(t, v); !reflect.DeepEqual(got, v) {
+		t.Fatalf("mixed array = %#v, want %#v", got, v)
 	}
 }
 

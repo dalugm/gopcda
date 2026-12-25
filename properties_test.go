@@ -25,20 +25,24 @@ type propertyRPC struct {
 }
 
 func TestPropertyExtendedValuesAndPartialFailure(t *testing.T) {
-	values := []any{
-		Currency(-12345),
-		Decimal{Hi: 0xffffffff, Lo: 0xffffffffffffffff, Scale: 28},
-		ErrorCode(0x80004005),
-		time.Date(2026, 9, 15, 0, 0, 0, 123000000, time.UTC),
-		Variant{Type: 0x4008, Value: "\u6d41\u91cf"},
-		Array{
-			ElementType: 12,
+	values := []Variant{
+		{Type: VTCY, Value: Currency(-12345)},
+		{Type: VTDecimal, Value: Decimal{Hi: 0xffffffff, Lo: 0xffffffffffffffff, Scale: 28}},
+		{Type: VTError, Value: ErrorCode(0x80004005)},
+		{Type: VTDate, Value: time.Date(2026, 9, 15, 0, 0, 0, 123000000, time.UTC)},
+		{Type: VTByRef | VTBSTR, Value: "\u6d41\u91cf"},
+		{Type: VTArray | VTVariant, Value: Array{
+			ElementType: VTVariant,
 			Bounds:      []ArrayBound{{Lower: -2, Count: 2}},
 			Values: []any{
-				Variant{Type: 14, Value: Decimal{Lo: 12345, Scale: 2}},
-				Variant{Type: 8, Value: "a\x00b"},
+				Variant{Type: VTDecimal, Value: Decimal{Lo: 12345, Scale: 2}},
+				Variant{Type: VTBSTR, Value: "a\x00b"},
 			},
-		},
+		}},
+		{Type: VTEmpty},
+		{Type: VTNull},
+		{Type: VTI4, Value: int32(7)},
+		{Type: VTInt, Value: int32(7)},
 	}
 	c := &propertyRPC{
 		available: &props.QueryAvailablePropertiesResponse{That: &dcom.ORPCThat{}},
@@ -55,6 +59,8 @@ func TestPropertyExtendedValuesAndPartialFailure(t *testing.T) {
 		c.values.Data = append(c.values.Data, v)
 		c.values.Errors = append(c.values.Errors, 0)
 	}
+	// The last property advertises VT_I4 but actually returns VT_INT.
+	c.available.DataTypes[len(values)-1] = uint16(VTI4)
 	c.available.PropertyIDs = append(c.available.PropertyIDs, 101)
 	c.available.Descriptions = append(c.available.Descriptions, "Description")
 	c.available.DataTypes = append(c.available.DataTypes, 8)
@@ -70,9 +76,18 @@ func TestPropertyExtendedValuesAndPartialFailure(t *testing.T) {
 		t.Fatalf("properties=%d", len(got))
 	}
 	for i, value := range values {
-		if got[i].Error != nil || !reflect.DeepEqual(got[i].Value, value) {
-			t.Fatalf("property %d got=%#v want=%#v error=%v", i, got[i].Value, value, got[i].Error)
+		if got[i].Error != nil || !reflect.DeepEqual(got[i].Variant, value) {
+			t.Fatalf(
+				"property %d got=%#v want=%#v error=%v",
+				i,
+				got[i].Variant,
+				value,
+				got[i].Error,
+			)
 		}
+	}
+	if got[len(values)-1].DataType != VTI4 {
+		t.Fatalf("lost advertised type: %+v", got[len(values)-1])
 	}
 	if hr, ok := errors.AsType[*HRESULTError](
 		got[len(values)].Error,
@@ -83,7 +98,7 @@ func TestPropertyExtendedValuesAndPartialFailure(t *testing.T) {
 }
 
 func TestUnsupportedCOMPropertyPreservesSiblingAndHRESULT(t *testing.T) {
-	good, err := writeVariant(float32(12.5))
+	good, err := writeVariant(Variant{Type: VTR4, Value: float32(12.5)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +127,8 @@ func TestUnsupportedCOMPropertyPreservesSiblingAndHRESULT(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 3 || got[0].Value != float32(12.5) || got[0].Error != nil ||
+	if len(got) != 3 || got[0].Variant != (Variant{Type: VTR4, Value: float32(12.5)}) ||
+		got[0].Error != nil ||
 		got[1].Error == nil {
 		t.Fatalf("properties=%+v", got)
 	}
@@ -180,7 +196,7 @@ func (c *propertyRPC) Invoke(
 
 func TestItemPropertiesPreserveDescriptionAndPartialErrors(t *testing.T) {
 	for _, description := range []string{"", "\u6d41\u91cf\u7ed9\u5b9a", "a\x00b"} {
-		v, err := writeVariant(description)
+		v, err := writeVariant(Variant{Type: VTBSTR, Value: description})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,12 +221,13 @@ func TestItemPropertiesPreserveDescriptionAndPartialErrors(t *testing.T) {
 		if err != nil || len(got) != 2 {
 			t.Fatalf("properties=%+v err=%v", got, err)
 		}
-		if got[0].ID != 101 || got[0].Value != description || got[0].Error != nil ||
+		if got[0].ID != 101 || got[0].Variant != (Variant{Type: VTBSTR, Value: description}) ||
+			got[0].Error != nil ||
 			got[0].Name != "Item Description" ||
 			got[0].DataType != 8 {
 			t.Fatalf("description=%+v", got[0])
 		}
-		if got[1].Error == nil || got[1].Value != nil {
+		if got[1].Error == nil || got[1].Variant != (Variant{}) {
 			t.Fatalf("failed property=%+v", got[1])
 		}
 	}
@@ -246,7 +263,7 @@ func TestPropertyOperationFailures(t *testing.T) {
 }
 
 func TestPropertyValuesRejectTruncatedAndMismatchedResponses(t *testing.T) {
-	v, err := writeVariant("\u6d41\u91cf")
+	v, err := writeVariant(Variant{Type: VTBSTR, Value: "\u6d41\u91cf"})
 	if err != nil {
 		t.Fatal(err)
 	}

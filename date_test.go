@@ -40,12 +40,12 @@ func TestReadAutomationDate(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
-		got, err := scalarValue(&variant)
+		got, err := readVariant(&variant, 0)
 		if err != nil {
 			t.Fatalf("DATE %v: %v", tt.value, err)
 		}
-		date, ok := got.(time.Time)
-		if !ok || date.Format(time.RFC3339Nano) != tt.want {
+		date, ok := got.Value.(time.Time)
+		if got.Type != VTDate || !ok || date.Format(time.RFC3339Nano) != tt.want {
 			t.Fatalf("DATE %v = %v, want %s", tt.value, got, tt.want)
 		}
 	}
@@ -57,7 +57,7 @@ func TestReadAutomationDateRejectsInvalidValues(t *testing.T) {
 			VT:       7,
 			VarUnion: &oaut.Variant_VarUnion{Value: &oaut.Variant_VarUnion_Date{Date: value}},
 		}
-		if _, err := scalarValue(v); err == nil {
+		if _, err := readVariant(v, 0); err == nil {
 			t.Fatalf("accepted DATE %v", value)
 		}
 	}
@@ -69,12 +69,15 @@ func TestDateWriteBoundaries(t *testing.T) {
 		time.Date(9999, 12, 31, 23, 59, 59, 999000000, time.UTC),
 		time.Date(1899, 12, 29, 23, 59, 59, 123000000, time.UTC),
 	} {
-		if got := valueRoundTrip(t, value); got != value {
+		if got := valueRoundTrip(
+			t,
+			Variant{Type: VTDate, Value: value},
+		); got != (Variant{Type: VTDate, Value: value}) {
 			t.Fatalf("got=%v want=%v", got, value)
 		}
 	}
 	if _, err := writeVariant(
-		time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC),
+		Variant{Type: VTDate, Value: time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)},
 	); err == nil {
 		t.Fatal("accepted DATE rounding outside supported range")
 	}

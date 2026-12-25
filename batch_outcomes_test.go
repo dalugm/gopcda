@@ -93,7 +93,7 @@ func TestGroupItemFailuresWithoutValues(t *testing.T) {
 			}
 			check("Read", "B", 0xc0040006, rows[2].Error)
 			for _, row := range rows {
-				if row.Error == nil || row.Value != nil {
+				if row.Error == nil || row.Variant != (Variant{}) {
 					t.Fatalf("fabricated a read result: %+v", row)
 				}
 			}
@@ -204,7 +204,9 @@ func TestBatchReadFailurePreservesObservedResults(t *testing.T) {
 				if handle == 9 {
 					quality = 0x44
 				}
-				if got.Error != nil || got.Value != float32(handle) || got.Quality != quality ||
+				if got.Error != nil ||
+					got.Variant != (Variant{Type: VTR4, Value: float32(handle)}) ||
+					got.Quality != quality ||
 					got.SourceTimestamp != time.Date(1601, 1, 1, 0, 0, 0, 0, time.UTC) {
 					t.Fatalf("%s lost observed data: %+v", wantID, got)
 				}
@@ -326,7 +328,7 @@ func TestBatchWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 				afterInvoke: func(op dcerpc.Operation, _ int32) error {
 					switch response := op.(*opcOp).resp.(type) {
 					case *batchAddResponse:
-						response.items[0].AccessRights = AccessRead
+						response.items[0].AccessRights = uint32(AccessRead)
 					case *batchWriteResponse:
 						if test.transport != nil {
 							return test.transport

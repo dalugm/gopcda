@@ -195,14 +195,14 @@ func (c *objectCleanupRPC) Invoke(
 			available.Count = 2
 			available.PropertyIDs = []uint32{101, 100}
 			available.Descriptions = []string{"Item Description", "EU Units"}
-			available.DataTypes = []uint16{VTBSTR, VTBSTR}
+			available.DataTypes = []uint16{uint16(VTBSTR), uint16(VTBSTR)}
 		}
 		return operationResponse(op, available)
 	case *propertyValuesResponse:
 		if c.state.readErr != nil {
 			return c.state.readErr
 		}
-		value, err := writeVariant("Pump speed")
+		value, err := writeVariant(Variant{Type: VTBSTR, Value: "Pump speed"})
 		if err != nil {
 			return err
 		}
@@ -339,8 +339,10 @@ func TestReadItemPreservesResultAfterCleanupFailure(t *testing.T) {
 			if !errors.Is(err, state.cleanupErr) {
 				t.Fatalf("lost cleanup error: %v", err)
 			}
-			if result == nil || result.ItemID != "Pump.Value" || result.Value != float32(12.5) ||
-				result.Quality != 0x18 || result.SourceTimestamp != time.Unix(1, 0).UTC() || result.Error != nil {
+			want := Variant{Type: VTR4, Value: float32(12.5)}
+			if result == nil || result.ItemID != "Pump.Value" || result.Variant != want ||
+				result.Quality != 0x18 || result.SourceTimestamp != time.Unix(1, 0).UTC() ||
+				result.Error != nil {
 				t.Fatalf("lost read result: %+v", result)
 			}
 			if !state.released || !state.removed || !state.closed["remote"] ||
@@ -377,7 +379,11 @@ func TestWriteItemReturnsOnlyAcknowledgedResults(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			server, state := newObjectCleanupServer(t, "")
 			state.writeStatus, state.writeErr = tt.status, tt.err
-			result, err := server.WriteItem(t.Context(), "Pump.Value", float32(1))
+			result, err := server.WriteItem(
+				t.Context(),
+				"Pump.Value",
+				Variant{Type: VTR4, Value: float32(1)},
+			)
 			if state.writes != 1 || !state.removed || !state.released {
 				t.Fatalf(
 					"writes=%d removed=%t released=%t",
@@ -409,7 +415,11 @@ func TestCloseReportsFailedRemovalAfterAcknowledgedWrite(t *testing.T) {
 	server, state := newObjectCleanupServer(t, "remove")
 	server.ctx, server.cancel = context.WithCancel(t.Context())
 	state.writeStatus = int32(WriteClamped)
-	result, err := server.WriteItem(t.Context(), "Pump.Value", float32(1))
+	result, err := server.WriteItem(
+		t.Context(),
+		"Pump.Value",
+		Variant{Type: VTR4, Value: float32(1)},
+	)
 	if result == nil || result.Error != nil || result.Status != WriteClamped ||
 		!errors.Is(err, ErrWriteAcknowledged) ||
 		!errors.Is(err, state.cleanupErr) {
@@ -451,12 +461,16 @@ func TestItemPropertiesPreserveResultsAfterCleanupFailure(t *testing.T) {
 			if !errors.Is(err, state.cleanupErr) {
 				t.Fatalf("lost cleanup error: %v", err)
 			}
-			if len(result) != 2 || result[0].ID != 101 || result[0].Value != "Pump speed" ||
-				result[0].Name != "Item Description" || result[0].DataType != VTBSTR || result[0].Error != nil {
+			want := Variant{Type: VTBSTR, Value: "Pump speed"}
+			if len(result) != 2 || result[0].ID != 101 || result[0].Variant != want ||
+				result[0].Name != "Item Description" ||
+				result[0].DataType != VTBSTR ||
+				result[0].Error != nil {
 				t.Fatalf("lost property result: %+v", result)
 			}
 			hr, ok := errors.AsType[*HRESULTError](result[1].Error)
-			if !ok || hr.ItemID != "Pump.Value" || hr.Code != 0xc0040203 || result[1].Value != nil {
+			if !ok || hr.ItemID != "Pump.Value" || hr.Code != 0xc0040203 ||
+				result[1].Variant != (Variant{}) {
 				t.Fatalf("lost property failure: %+v", result[1])
 			}
 			if !state.released || !state.closed["remote"] || !state.closed["properties"] {

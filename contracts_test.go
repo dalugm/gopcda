@@ -20,8 +20,8 @@ func TestSingleItemOperationErrorPrecedesValidation(t *testing.T) {
 		t.Helper()
 		_, read := s.ReadItem(ctx, "")
 		_, props := s.ItemProperties(ctx, "")
-		_, writeID := s.WriteItem(ctx, "", true)
-		_, writeValue := s.WriteItem(ctx, "A", nil)
+		_, writeID := s.WriteItem(ctx, "", Variant{Type: VTBool, Value: true})
+		_, writeValue := s.WriteItem(ctx, "A", Variant{Type: VTR4})
 		for name, err := range map[string]error{
 			"read": read, "properties": props, "write ID": writeID, "write value": writeValue,
 		} {

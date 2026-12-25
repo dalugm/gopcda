@@ -34,8 +34,8 @@ func (s ReadSource) validate() error {
 
 // ReadResult holds the result of a single item read.
 type ReadResult struct {
-	ItemID          string
-	Value           any // Standard scalars, time.Time, Currency, Decimal, ErrorCode, Array, Variant, or nil.
+	ItemID          string  // The full OPC DA item identifier supplied by the caller.
+	Variant         Variant // The returned VARTYPE may differ from Item.CanonicalType.
 	Quality         Quality
 	SourceTimestamp time.Time // Server-supplied UTC time, including the original FILETIME precision.
 	Error           error     `json:"-"` // Check before using the value, quality or timestamp.

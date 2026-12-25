@@ -12,7 +12,7 @@ import (
 type command struct {
 	name       string
 	itemID     string
-	writeValue any
+	writeValue opcda.Variant
 	readIDs    []string
 	readSource opcda.ReadSource
 	browse     browseOptions

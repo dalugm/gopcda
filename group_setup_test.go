@@ -310,7 +310,8 @@ func TestGroupCancellationBeforeRetentionPreservesSession(t *testing.T) {
 		}
 		existing, _ := registerTestGroup(t, &Server{ctx: t.Context(), conn: c}, 73)
 		values, err := existing.ReadAll(t.Context(), SourceCache)
-		if err != nil || len(values) != 1 || values[0].Value != float32(42) {
+		if err != nil || len(values) != 1 ||
+			values[0].Variant != (Variant{Type: VTR4, Value: float32(42)}) {
 			t.Fatalf("group setup cancellation affected another group: %v %v", values, err)
 		}
 		if err := existing.Remove(t.Context()); err != nil {

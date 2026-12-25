@@ -23,12 +23,12 @@ type ArrayBound struct {
 // rightmost (fastest-changing) dimension first. Values are flat in that order.
 // A nil Bounds and nil Values pair represents a null SAFEARRAY.
 type Array struct {
-	ElementType uint16       `json:"elementType"`
+	ElementType VariantType  `json:"elementType"`
 	Bounds      []ArrayBound `json:"bounds"`
 	Values      []any        `json:"values"`
 }
 
-func arrayLayout(vt uint16) (tag, width uint32, features uint16, err error) {
+func arrayLayout(vt VariantType) (tag, width uint32, features uint16, err error) {
 	switch vt {
 	case VTI1, VTUI1:
 		return uint32(oaut.SafeArrayTypeI1), 1, uint16(oaut.AdvFeatureFlagHaveVarType), nil
@@ -53,7 +53,7 @@ func arrayLayout(vt uint16) (tag, width uint32, features uint16, err error) {
 	default:
 		return 0, 0, 0, fmt.Errorf(
 			"unsupported SAFEARRAY element type 0x%04x (use VARIANT elements for DECIMAL)",
-			vt,
+			uint16(vt),
 		)
 	}
 }
@@ -121,7 +121,16 @@ func writeArray(a Array, depth int) (*oaut.SafeArray, error) {
 	var variants []*oaut.Variant
 	for i, value := range a.Values {
 		if a.ElementType == VTVariant {
-			v, e := writeVariantDepth(value, depth+1)
+			variant, ok := value.(Variant)
+			if !ok {
+				return nil, fmt.Errorf(
+					"SAFEARRAY element %d: expected %T, got %T",
+					i,
+					variant,
+					value,
+				)
+			}
+			v, e := writeVariantDepth(variant, depth+1)
 			if e != nil {
 				return nil, fmt.Errorf("SAFEARRAY element %d: %w", i, e)
 			}
@@ -189,7 +198,7 @@ func writeArray(a Array, depth int) (*oaut.SafeArray, error) {
 	return result, nil
 }
 
-func readArray(a *oaut.SafeArray, vt uint16, depth int) (Array, error) {
+func readArray(a *oaut.SafeArray, vt VariantType, depth int) (Array, error) {
 	result := Array{ElementType: vt}
 	tag, width, features, err := arrayLayout(vt)
 	if err != nil {
@@ -202,7 +211,8 @@ func readArray(a *oaut.SafeArray, vt uint16, depth int) (Array, error) {
 		int(a.DimsCount) != len(a.Bound) {
 		return result, errors.New("inconsistent SAFEARRAY header")
 	}
-	if a.Features&uint16(oaut.AdvFeatureFlagHaveVarType) != 0 && uint16(a.LocksCount>>16) != vt {
+	if a.Features&uint16(oaut.AdvFeatureFlagHaveVarType) != 0 &&
+		VariantType(a.LocksCount>>16) != vt {
 		return result, errors.New("SAFEARRAY element type disagrees with VARIANT")
 	}
 	typeFeatures := uint16(
@@ -311,12 +321,9 @@ func readArray(a *oaut.SafeArray, vt uint16, depth int) (Array, error) {
 		}
 		size = p.Size
 		for i, v := range p.Variant {
-			value, e := scalarValueDepth(v, depth+1)
+			value, e := readVariant(v, depth+1)
 			if e != nil {
 				return result, fmt.Errorf("SAFEARRAY element %d: %w", i, e)
-			}
-			if v.VT&VTByRef == 0 {
-				value = Variant{Type: v.VT, Value: value}
 			}
 			result.Values = append(result.Values, value)
 		}

@@ -15,7 +15,7 @@ import (
 )
 
 func TestFloatWriteWire(t *testing.T) {
-	for _, v := range []any{float32(12.5), float64(-12.5)} {
+	for _, v := range []Variant{{Type: VTR4, Value: float32(12.5)}, {Type: VTR8, Value: float64(-12.5)}} {
 		variant, err := writeVariant(v)
 		if err != nil {
 			t.Fatal(err)
@@ -32,7 +32,7 @@ func TestFloatWriteWire(t *testing.T) {
 		if binary.LittleEndian.Uint32(b[40:]) != 123 || binary.LittleEndian.Uint32(b[48:]) == 0 {
 			t.Fatalf("handle or variant ref: %x", b)
 		}
-		switch v.(type) {
+		switch v.Value.(type) {
 		case float32:
 			if len(b) != 80 || binary.LittleEndian.Uint16(b[64:]) != 4 ||
 				binary.LittleEndian.Uint32(b[72:]) != 4 ||
@@ -80,7 +80,14 @@ func TestWriteResponse(t *testing.T) {
 }
 
 func TestWriteValidation(t *testing.T) {
-	for _, v := range []any{1, []byte("12.5"), nil, math.NaN(), math.Inf(1), float32(math.Inf(-1))} {
+	for _, v := range []Variant{
+		{Type: VTI4, Value: 1},
+		{Type: VTBSTR, Value: []byte("12.5")},
+		{Type: VTR4},
+		{Type: VTR8, Value: math.NaN()},
+		{Type: VTR8, Value: math.Inf(1)},
+		{Type: VTR4, Value: float32(math.Inf(-1))},
+	} {
 		if _, err := writeVariant(v); err == nil {
 			t.Fatalf("accepted %v", v)
 		}
@@ -90,7 +97,7 @@ func TestWriteValidation(t *testing.T) {
 		if result, err := s.WriteItem(
 			context.Background(),
 			id,
-			float32(1),
+			Variant{Type: VTR4, Value: float32(1)},
 		); result != nil || !errors.Is(err, ErrWriteNotAttempted) {
 			t.Fatalf("invalid ID: %v", err)
 		}
@@ -142,7 +149,7 @@ func TestSingleWriteUsesServerOutcomeDespiteAccessRightsHint(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			conn := &writeConn{itemError: test.itemError, transport: test.transport}
-			v, err := writeVariant(float32(1))
+			v, err := writeVariant(Variant{Type: VTR4, Value: float32(1)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +195,7 @@ func TestSingleWritePreflightPreservesCause(t *testing.T) {
 	if result, err := srv.WriteItem(
 		ctx,
 		"A",
-		int32(1),
+		Variant{Type: VTI4, Value: int32(1)},
 	); result != nil || !errors.Is(err, context.Canceled) ||
 		!errors.Is(err, ErrWriteNotAttempted) {
 		t.Fatalf("canceled write: %v", err)
@@ -196,7 +203,7 @@ func TestSingleWritePreflightPreservesCause(t *testing.T) {
 	if result, err := srv.WriteItem(
 		t.Context(),
 		"A",
-		math.NaN(),
+		Variant{Type: VTR8, Value: math.NaN()},
 	); result != nil ||
 		!errors.Is(err, ErrWriteNotAttempted) {
 		t.Fatalf("invalid value: %v", err)
@@ -205,7 +212,7 @@ func TestSingleWritePreflightPreservesCause(t *testing.T) {
 	if result, err := srv.WriteItem(
 		t.Context(),
 		"A",
-		int32(1),
+		Variant{Type: VTI4, Value: int32(1)},
 	); result != nil || !errors.Is(err, ErrClosed) ||
 		!errors.Is(err, ErrWriteNotAttempted) {
 		t.Fatalf("setup failure: %v", err)

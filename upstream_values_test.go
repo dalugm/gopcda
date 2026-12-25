@@ -52,7 +52,7 @@ func TestUpstreamBSTREmptyAndNull(t *testing.T) {
 
 func TestBSTRUpstreamWriterMatchesLocal(t *testing.T) {
 	for _, text := range []string{"", "a\x00", "\x00", "\u4e2d\x00", "\U0001f680\x00"} {
-		v, err := writeVariant(text)
+		v, err := writeVariant(Variant{Type: VTBSTR, Value: text})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestBSTRWriterIgnoresEnclosingArraySize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := writeVariant("\u4e2d\x00")
+	v, err := writeVariant(Variant{Type: VTBSTR, Value: "\u4e2d\x00"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestBSTRWriterIgnoresEnclosingArraySize(t *testing.T) {
 func TestUpstreamBYREFNullClearsReusedUnion(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		kind  uint16
+		kind  VariantType
 		union *oaut.Variant_VarUnion
 	}{
 		{"char", VTI1 | VTByRef, &oaut.Variant_VarUnion{Value: &oaut.Variant_VarUnion_CharPtr{CharPtr: 249}}},

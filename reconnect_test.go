@@ -584,7 +584,7 @@ func TestReconnectOnMissingServerObject(t *testing.T) {
 
 			var err error
 			if tt.write {
-				_, err = s.WriteItem(ctx, "Pump.Value", float32(1))
+				_, err = s.WriteItem(ctx, "Pump.Value", Variant{Type: VTR4, Value: float32(1)})
 				if !errors.Is(err, ErrWriteNotAttempted) {
 					t.Fatalf("write outcome = %v", err)
 				}
@@ -818,7 +818,8 @@ func TestConfiguredBatchesAcrossReconnect(t *testing.T) {
 	}
 	values := make([]WriteRequest, len(ids))
 	for i, id := range ids {
-		if rows[i].ItemID != id || rows[i].Error != nil || rows[i].Value != float32(11+i) {
+		if rows[i].ItemID != id || rows[i].Error != nil ||
+			rows[i].Variant != (Variant{Type: VTR4, Value: float32(11 + i)}) {
 			t.Fatalf("restored item %d: %+v", i, rows[i])
 		}
 		values[i] = WriteRequest{ItemID: id, Variant: Variant{Type: VTI4, Value: int32(i)}}

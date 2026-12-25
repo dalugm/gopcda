@@ -49,7 +49,7 @@ func TestWatchStreamsOneObjectPerCycle(t *testing.T) {
 	g := &fakeReadGroup{results: []opcda.ReadResult{
 		{
 			ItemID:          "A",
-			Value:           float32(12.5),
+			Variant:         opcda.Variant{Type: opcda.VTR4, Value: float32(12.5)},
 			Quality:         0x18,
 			SourceTimestamp: time.UnixMilli(1000).UTC(),
 		},
@@ -70,7 +70,8 @@ func TestWatchStreamsOneObjectPerCycle(t *testing.T) {
 	for _, line := range lines {
 		var row readOutput
 		if err := json.Unmarshal([]byte(line), &row); err != nil || row.ItemID != "A" ||
-			string(row.Value) != "12.5" || row.QualityClass != "bad" || row.TimestampMs != 1000 {
+			row.Type != "float32" || row.VariantType != "VT_R4" ||
+			string(row.Value) != "12.5" || row.QualityClass != "bad" || row.TimestampMS != 1000 {
 			t.Fatalf("error=%v line=%s", err, line)
 		}
 	}
@@ -79,7 +80,7 @@ func TestWatchStreamsOneObjectPerCycle(t *testing.T) {
 func TestWatchStreamsBatchWithItemErrors(t *testing.T) {
 	want := &opcda.HRESULTError{Operation: "Read", ItemID: "A", Code: 0x80004005}
 	g := &fakeReadGroup{results: []opcda.ReadResult{
-		{ItemID: "B", Value: false, Quality: 0xc0},
+		{ItemID: "B", Variant: opcda.Variant{Type: opcda.VTBool, Value: false}, Quality: 0xc0},
 		{ItemID: "A", Error: want},
 	}}
 	var out bytes.Buffer
@@ -108,7 +109,9 @@ func TestWatchStreamsBatchWithItemErrors(t *testing.T) {
 
 func TestWatchPreservesPartialCycleOnRPCFailure(t *testing.T) {
 	g := &fakeReadGroup{
-		results: []opcda.ReadResult{{ItemID: "A", Value: 1}},
+		results: []opcda.ReadResult{
+			{ItemID: "A", Variant: opcda.Variant{Type: opcda.VTI4, Value: int32(1)}},
+		},
 		readErr: io.EOF,
 	}
 	var out bytes.Buffer
@@ -122,7 +125,9 @@ func TestWatchPreservesPartialCycleOnRPCFailure(t *testing.T) {
 
 func TestWatchOutputFailureStopsAndCleansUp(t *testing.T) {
 	g := &fakeReadGroup{
-		results:   []opcda.ReadResult{{ItemID: "A", Value: 1}},
+		results: []opcda.ReadResult{
+			{ItemID: "A", Variant: opcda.Variant{Type: opcda.VTI4, Value: int32(1)}},
+		},
 		removeErr: errors.New("remove failed"),
 	}
 	err := runTestWatch(t, &batchReadServer{group: g}, failingOutput{}, "A")

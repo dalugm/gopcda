@@ -37,7 +37,8 @@ type WriteResult struct {
 }
 
 // WriteItem synchronously writes a value to one full ItemID using a
-// temporary DA2 group. See docs/values.md for supported Go types.
+// temporary DA2 group. The payload must match the explicit VARTYPE.
+// Pass a read result's Variant to preserve its type on write.
 // A non-nil result means the server acknowledged the write. Check Status for
 // WriteClamped. Acknowledgement does not verify the physical process value.
 // Writes are never retried.
@@ -47,7 +48,11 @@ type WriteResult struct {
 // retain their HRESULT. These failures return a nil result. If cleanup fails
 // after acknowledgement, the result is preserved and the error wraps
 // ErrWriteAcknowledged.
-func (s *Server) WriteItem(ctx context.Context, itemID string, value any) (*WriteResult, error) {
+func (s *Server) WriteItem(
+	ctx context.Context,
+	itemID string,
+	value Variant,
+) (*WriteResult, error) {
 	if err := validateItemID(itemID); err != nil {
 		return nil, errors.Join(ErrWriteNotAttempted, s.operationError(ctx, err))
 	}

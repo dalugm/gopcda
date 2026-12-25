@@ -65,7 +65,7 @@ func TestBYREFCharFixture(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
-	got, err := scalarValue(&v)
+	got, err := readVariant(&v, 0)
 	if err != nil || got != (Variant{Type: 0x4010, Value: int8(-7)}) {
 		t.Fatalf("got=%v err=%v", got, err)
 	}
@@ -122,7 +122,7 @@ func TestBYREFNumericUpstreamInteroperability(t *testing.T) {
 		{"bool", Variant{Type: VTBool | VTByRef, Value: true}, &oaut.Variant_VarUnion{Value: &oaut.Variant_VarUnion_BoolPtr{BoolPtr: -1}}, int16(-1)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			upstream := &oaut.Variant{Size: 4, VT: tt.value.Type, VarUnion: tt.union}
+			upstream := &oaut.Variant{Size: 4, VT: uint16(tt.value.Type), VarUnion: tt.union}
 			wire, err := ndr.Marshal(upstream)
 			if err != nil {
 				t.Fatal(err)
@@ -136,7 +136,7 @@ func TestBYREFNumericUpstreamInteroperability(t *testing.T) {
 			); err != nil {
 				t.Fatal(err)
 			}
-			got, err := scalarValue(&decoded)
+			got, err := readVariant(&decoded, 0)
 			if err != nil || !reflect.DeepEqual(got, tt.value) {
 				t.Fatalf("decoded=%#v want=%#v error=%v", got, tt.value, err)
 			}
@@ -212,7 +212,7 @@ func TestWireNestingRejected(t *testing.T) {
 			},
 		}
 	}
-	if _, err := scalarValue(v); !errors.Is(err, errVariantNesting) {
+	if _, err := readVariant(v, 0); !errors.Is(err, errVariantNesting) {
 		t.Fatalf("expected the nesting limit for the decoded value, got %v", err)
 	}
 	// The unbounded generated encoder supplies an independently nested input.

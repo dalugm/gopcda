@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -12,22 +13,40 @@ import (
 	"github.com/dalugm/gopcda/internal/automation"
 )
 
-func parseAutomationValue(text, kind string) (any, error) {
+type valueOutput struct {
+	Value       json.RawMessage `json:"value"`
+	Type        string          `json:"type"`
+	VariantType string          `json:"variantType"`
+}
+
+func formatValue(v opcda.Variant) (valueOutput, error) {
+	payload, err := json.Marshal(v.Value)
+	if err != nil {
+		return valueOutput{}, err
+	}
+	return valueOutput{
+		Value:       payload,
+		Type:        fmt.Sprintf("%T", v.Value),
+		VariantType: v.Type.String(),
+	}, nil
+}
+
+func parseAutomationValue(text, kind string) (opcda.Variant, error) {
 	switch kind {
 	case "date":
 		value, err := time.Parse(time.RFC3339Nano, text)
 		if err != nil {
-			return nil, err
+			return opcda.Variant{}, err
 		}
 		value = value.UTC()
 		if value.Year() < automation.MinDateYear || value.Year() > automation.MaxDateYear {
-			return nil, fmt.Errorf(
+			return opcda.Variant{}, fmt.Errorf(
 				"DATE outside years %d..%d",
 				automation.MinDateYear,
 				automation.MaxDateYear,
 			)
 		}
-		return value, nil
+		return opcda.Variant{Type: opcda.VTDate, Value: value}, nil
 	case "empty", "null":
 		if kind == "empty" && text == "" {
 			return opcda.Variant{Type: opcda.VTEmpty}, nil
@@ -35,23 +54,11 @@ func parseAutomationValue(text, kind string) (any, error) {
 		if kind == "null" && text == "null" {
 			return opcda.Variant{Type: opcda.VTNull}, nil
 		}
-		return nil, fmt.Errorf(
+		return opcda.Variant{}, fmt.Errorf(
 			"%s requires %q",
 			kind,
 			map[string]string{"empty": "", "null": "null"}[kind],
 		)
-	case "int":
-		value, err := strconv.ParseInt(text, 10, 32)
-		if err != nil {
-			return nil, err
-		}
-		return opcda.Variant{Type: opcda.VTInt, Value: int32(value)}, nil
-	case "uint":
-		value, err := strconv.ParseUint(text, 10, 32)
-		if err != nil {
-			return nil, err
-		}
-		return opcda.Variant{Type: opcda.VTUint, Value: uint32(value)}, nil
 	case "error":
 		base := 10
 		if strings.HasPrefix(text, "0x") || strings.HasPrefix(text, "0X") {
@@ -59,17 +66,17 @@ func parseAutomationValue(text, kind string) (any, error) {
 		}
 		value, err := strconv.ParseUint(text, base, 32)
 		if err != nil {
-			return nil, err
+			return opcda.Variant{}, err
 		}
-		return opcda.ErrorCode(value), nil
+		return opcda.Variant{Type: opcda.VTError, Value: opcda.ErrorCode(value)}, nil
 	case "currency", "decimal":
 		n, scale, negative, err := parseCoefficient(text)
 		if err != nil {
-			return nil, err
+			return opcda.Variant{}, err
 		}
 		if kind == "currency" {
 			if scale > automation.CurrencyScale {
-				return nil, fmt.Errorf(
+				return opcda.Variant{}, fmt.Errorf(
 					"currency requires at most %d fractional digits",
 					automation.CurrencyScale,
 				)
@@ -80,21 +87,22 @@ func parseAutomationValue(text, kind string) (any, error) {
 				n.Neg(n)
 			}
 			if !n.IsInt64() {
-				return nil, errors.New("currency outside int64 range")
+				return opcda.Variant{}, errors.New("currency outside int64 range")
 			}
-			return opcda.Currency(n.Int64()), nil
+			return opcda.Variant{Type: opcda.VTCY, Value: opcda.Currency(n.Int64())}, nil
 		}
 		if scale > automation.MaxDecimalScale || n.BitLen() > 96 {
-			return nil, fmt.Errorf(
+			return opcda.Variant{}, fmt.Errorf(
 				"decimal requires a 96-bit coefficient and scale at most %d",
 				automation.MaxDecimalScale,
 			)
 		}
 		lo := n.Uint64()
 		hi := new(big.Int).Rsh(n, 64).Uint64()
-		return opcda.Decimal{Hi: uint32(hi), Lo: lo, Scale: uint8(scale), Negative: negative}, nil
+		value := opcda.Decimal{Hi: uint32(hi), Lo: lo, Scale: uint8(scale), Negative: negative}
+		return opcda.Variant{Type: opcda.VTDecimal, Value: value}, nil
 	default:
-		return nil, fmt.Errorf("unsupported Automation type %q", kind)
+		return opcda.Variant{}, fmt.Errorf("unsupported Automation type %q", kind)
 	}
 }
 

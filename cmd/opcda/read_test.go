@@ -26,8 +26,27 @@ func TestReadTimestampPreservesFILETIMEPrecision(t *testing.T) {
 		{time.Unix(-11644473600, 0), "1601-01-01T00:00:00Z", -11644473600000},
 	} {
 		row, err := formatReadResult(&opcda.ReadResult{SourceTimestamp: tt.instant})
-		if err != nil || row.Timestamp != tt.utc || row.TimestampMs != tt.millis {
+		if err != nil || row.Timestamp != tt.utc || row.TimestampMS != tt.millis {
 			t.Fatalf("timestamp for %v: %+v, %v", tt.instant, row, err)
+		}
+	}
+}
+
+func TestReadVariantTypes(t *testing.T) {
+	for _, tt := range []struct {
+		value       opcda.Variant
+		variantType string
+		jsonValue   string
+	}{
+		{opcda.Variant{Type: opcda.VTI4, Value: int32(7)}, "VT_I4", "7"},
+		{opcda.Variant{Type: opcda.VTInt, Value: int32(7)}, "VT_INT", "7"},
+		{opcda.Variant{Type: opcda.VTEmpty}, "VT_EMPTY", "null"},
+		{opcda.Variant{Type: opcda.VTNull}, "VT_NULL", "null"},
+		{opcda.Variant{Type: opcda.VTByRef | opcda.VTI4, Value: int32(7)}, "VT_BYREF | VT_I4", "7"},
+	} {
+		row, err := formatReadResult(&opcda.ReadResult{Variant: tt.value})
+		if err != nil || row.VariantType != tt.variantType || string(row.Value) != tt.jsonValue {
+			t.Fatalf("%s: got %+v, error=%v", tt.variantType, row, err)
 		}
 	}
 }
@@ -134,8 +153,12 @@ func TestReadCommandPreservesBatchOrderAndPartialResults(t *testing.T) {
 	g := &fakeReadGroup{
 		rejected: rejected,
 		results: []opcda.ReadResult{
-			{ItemID: "B", Value: int32(0), Quality: 0xc0},
-			{ItemID: "B", Value: int32(1), Quality: 0xc0},
+			{ItemID: "B", Variant: opcda.Variant{Type: opcda.VTI4, Value: int32(0)}, Quality: 0xc0},
+			{
+				ItemID:  "B",
+				Variant: opcda.Variant{Type: opcda.VTInt, Value: int32(1)},
+				Quality: 0xc0,
+			},
 		},
 		readErr: context.DeadlineExceeded,
 	}
@@ -157,6 +180,7 @@ func TestReadCommandPreservesBatchOrderAndPartialResults(t *testing.T) {
 	var results []struct {
 		ItemID       string
 		Value        *int
+		VariantType  string
 		QualityClass string
 		Error        string
 		Operation    string
@@ -167,6 +191,8 @@ func TestReadCommandPreservesBatchOrderAndPartialResults(t *testing.T) {
 	}
 	if len(results) != 4 || results[0].ItemID != "B" || results[0].Value == nil ||
 		*results[0].Value != 0 || results[0].QualityClass != "good" ||
+		results[0].VariantType != "VT_I4" || results[2].VariantType != "VT_INT" ||
+		results[1].VariantType != "" || results[3].VariantType != "" ||
 		results[1].HRESULT != "0xc0040007" || results[1].Operation != "AddItems" ||
 		results[3].HRESULT != "" || results[3].Operation != "" ||
 		results[1].ItemID != "invalid" || results[1].Error != rejected.Error() ||
@@ -177,7 +203,11 @@ func TestReadCommandPreservesBatchOrderAndPartialResults(t *testing.T) {
 }
 
 func TestReadCacheCommandKeepsSingleItemObject(t *testing.T) {
-	g := &fakeReadGroup{results: []opcda.ReadResult{{ItemID: "A", Value: false, Quality: 0xc0}}}
+	g := &fakeReadGroup{
+		results: []opcda.ReadResult{
+			{ItemID: "A", Variant: opcda.Variant{Type: opcda.VTBool, Value: false}, Quality: 0xc0},
+		},
+	}
 	srv := &batchReadServer{group: g}
 	var out, diag bytes.Buffer
 	err := run(t.Context(), []string{"read", "--source=cache", "A"}, func(k string) string {
@@ -201,7 +231,7 @@ func TestReadCommandKeepsResultOnCleanupFailure(t *testing.T) {
 		fakeServer: fakeServer{err: cleanupErr},
 		result: &opcda.ReadResult{
 			ItemID:          "Pump.Value",
-			Value:           float32(12.5),
+			Variant:         opcda.Variant{Type: opcda.VTR4, Value: float32(12.5)},
 			Quality:         0x18,
 			SourceTimestamp: time.UnixMilli(1000).UTC(),
 		},
@@ -219,14 +249,14 @@ func TestReadCommandKeepsResultOnCleanupFailure(t *testing.T) {
 		Quality            string
 		QualityClass       string
 		QualityDescription string
-		TimestampMs        int64
+		TimestampMS        int64
 	}
 	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
 	if result.ItemID != "Pump.Value" || result.Value != 12.5 || result.Quality != "0x0018" ||
 		result.QualityClass != "bad" || result.QualityDescription != "Bad (communication failure)" ||
-		result.TimestampMs != 1000 {
+		result.TimestampMS != 1000 {
 		t.Fatalf("lost read result: %+v", result)
 	}
 }
@@ -241,7 +271,10 @@ func TestReadCommandsPreserveCleanupAndOutputErrors(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			f := &readResultServer{
 				fakeServer: fakeServer{err: cleanupErr},
-				result:     &opcda.ReadResult{ItemID: "Pump.Value", Value: int32(1)},
+				result: &opcda.ReadResult{
+					ItemID:  "Pump.Value",
+					Variant: opcda.Variant{Type: opcda.VTI4, Value: int32(1)},
+				},
 			}
 			p := &propertyServer{
 				fakeServer: fakeServer{err: cleanupErr},

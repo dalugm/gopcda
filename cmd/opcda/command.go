@@ -20,7 +20,7 @@ type server interface {
 	BrowseLeaves(context.Context, string, string) ([]string, error)
 	ItemProperties(context.Context, string) ([]opcda.ItemProperty, error)
 	ReadItem(context.Context, string) (*opcda.ReadResult, error)
-	WriteItem(context.Context, string, any) (*opcda.WriteResult, error)
+	WriteItem(context.Context, string, opcda.Variant) (*opcda.WriteResult, error)
 	AddGroup(context.Context, string, time.Duration, float32) (commandGroup, error)
 	CloseContext(context.Context) error
 }

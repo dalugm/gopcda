@@ -21,6 +21,7 @@ type propertyOutput struct {
 	Name               string          `json:"name"`
 	DataType           string          `json:"dataType"`
 	DataTypeName       string          `json:"dataTypeName"`
+	VariantType        string          `json:"variantType,omitempty"`
 	Value              json.RawMessage `json:"value"`
 	CanonicalTypeName  string          `json:"canonicalTypeName,omitempty"`
 	QualityClass       string          `json:"qualityClass,omitempty"`
@@ -48,7 +49,7 @@ func printProperties(out io.Writer, id string, properties []opcda.ItemProperty) 
 		row := propertyOutput{
 			ID:           p.ID,
 			Name:         p.Name,
-			DataType:     fmt.Sprintf("0x%04X", p.DataType),
+			DataType:     fmt.Sprintf("0x%04X", uint16(p.DataType)),
 			DataTypeName: variantTypeName(p.DataType),
 		}
 		var encodeErr error
@@ -56,7 +57,8 @@ func printProperties(out io.Writer, id string, properties []opcda.ItemProperty) 
 			row.errorOutput = describeError(p.Error)
 			failures = append(failures, p.Error)
 		} else {
-			row.Value, encodeErr = json.Marshal(p.Value)
+			row.VariantType = p.Variant.Type.String()
+			row.Value, encodeErr = json.Marshal(p.Variant.Value)
 			if encodeErr != nil {
 				// A non-finite value must not hide successfully read metadata.
 				encodeErr = fmt.Errorf("property %d: encode value: %w", p.ID, encodeErr)
@@ -67,21 +69,21 @@ func printProperties(out io.Writer, id string, properties []opcda.ItemProperty) 
 		if row.Error == "" {
 			switch p.ID {
 			case propertyCanonicalType:
-				if code, ok := propertyWord(p.Value); ok {
-					row.CanonicalTypeName = variantTypeName(code)
+				if code, ok := propertyWord(p.Variant.Value); ok {
+					row.CanonicalTypeName = variantTypeName(opcda.VariantType(code))
 				}
 			case propertyQuality:
-				if code, ok := propertyWord(p.Value); ok {
+				if code, ok := propertyWord(p.Variant.Value); ok {
 					quality := opcda.Quality(code)
 					row.QualityClass = qualityClass(quality)
 					row.QualityDescription = quality.Description()
 				}
 			case propertyAccessRights:
-				row.AccessRights = accessRightsNames(p.Value)
+				row.AccessRights = accessRightsNames(p.Variant.Value)
 			}
 		}
 		if p.ID == opcda.PropertyItemDescription {
-			switch value, ok := p.Value.(string); {
+			switch value, ok := p.Variant.Value.(string); {
 			case p.Error != nil:
 				result.DescriptionStatus = "error"
 			case !ok:
@@ -114,22 +116,22 @@ func propertyWord(value any) (uint16, bool) {
 }
 
 func accessRightsNames(value any) []string {
-	var rights uint32
+	var rights opcda.AccessRights
 	switch value := value.(type) {
 	case int32:
 		// VT_I4 is signed, but access rights are a 32-bit mask. Preserve high bits.
-		rights = uint32(value)
+		rights = opcda.AccessRights(value)
 	case uint32:
-		rights = value
+		rights = opcda.AccessRights(value)
 	default:
 		// Do not infer permissions from a malformed or unavailable property.
 		return nil
 	}
 	names := []string{}
-	if rights&opcda.AccessRead != 0 {
+	if rights.CanRead() {
 		names = append(names, "read")
 	}
-	if rights&opcda.AccessWrite != 0 {
+	if rights.CanWrite() {
 		names = append(names, "write")
 	}
 	if unknown := rights &^ (opcda.AccessRead | opcda.AccessWrite); unknown != 0 {

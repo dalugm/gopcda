@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,19 +13,18 @@ import (
 	opcda "github.com/dalugm/gopcda"
 )
 
-func runWrite(ctx context.Context, srv server, id string, value any, out io.Writer) error {
+func runWrite(
+	ctx context.Context,
+	srv server,
+	id string,
+	value opcda.Variant,
+	out io.Writer,
+) error {
 	result, err := srv.WriteItem(ctx, id, value)
 	if result == nil {
 		return err
 	}
-	outputErr := json.NewEncoder(out).Encode(struct {
-		ItemID       string `json:"itemId"`
-		Value        any    `json:"value"`
-		Type         string `json:"type"`
-		Acknowledged bool   `json:"acknowledged"`
-		Clamped      bool   `json:"clamped,omitempty"`
-	}{id, value, fmt.Sprintf("%T", value), true, result.Status == opcda.WriteClamped})
-	if outputErr != nil {
+	if outputErr := printWriteConfirmation(out, id, value, result.Status); outputErr != nil {
 		if err == nil {
 			err = opcda.ErrWriteAcknowledged
 		}
@@ -33,65 +33,100 @@ func runWrite(ctx context.Context, srv server, id string, value any, out io.Writ
 	return err
 }
 
-func parseWriteValue(text, kind string) (any, error) {
+func printWriteConfirmation(
+	out io.Writer,
+	id string,
+	v opcda.Variant,
+	status opcda.WriteStatus,
+) error {
+	value, err := formatValue(v)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(struct {
+		ItemID string `json:"itemId"`
+		valueOutput
+		Acknowledged bool `json:"acknowledged"`
+		Clamped      bool `json:"clamped,omitempty"`
+	}{
+		ItemID:       id,
+		valueOutput:  value,
+		Acknowledged: true,
+		Clamped:      status == opcda.WriteClamped,
+	})
+}
+
+func parseWriteValue(text, kind string) (opcda.Variant, error) {
 	switch kind {
 	case "string":
-		return text, nil
+		return opcda.Variant{Type: opcda.VTBSTR, Value: text}, nil
 	case "bool":
-		return strconv.ParseBool(text)
-	case "date", "currency", "decimal", "error", "empty", "null", "int", "uint":
+		value, err := strconv.ParseBool(text)
+		if err != nil {
+			return opcda.Variant{}, err
+		}
+		return opcda.Variant{Type: opcda.VTBool, Value: value}, nil
+	case "date", "currency", "decimal", "error", "empty", "null":
 		return parseAutomationValue(text, kind)
-	case "int8", "int16", "int32", "int64":
-		bits, _ := strconv.Atoi(kind[3:])
-		value, err := strconv.ParseInt(text, 10, bits)
-		if err != nil {
-			return nil, fmt.Errorf("invalid %s value %q: %w", kind, text, err)
+	case "int8":
+		return parseSigned[int8](text, opcda.VTI1)
+	case "int16":
+		return parseSigned[int16](text, opcda.VTI2)
+	case "int32":
+		return parseSigned[int32](text, opcda.VTI4)
+	case "int64":
+		return parseSigned[int64](text, opcda.VTI8)
+	case "int":
+		return parseSigned[int32](text, opcda.VTInt)
+	case "uint8":
+		return parseUnsigned[uint8](text, opcda.VTUI1)
+	case "uint16":
+		return parseUnsigned[uint16](text, opcda.VTUI2)
+	case "uint32":
+		return parseUnsigned[uint32](text, opcda.VTUI4)
+	case "uint64":
+		return parseUnsigned[uint64](text, opcda.VTUI8)
+	case "uint":
+		return parseUnsigned[uint32](text, opcda.VTUint)
+	case "float32", "float64":
+		bits := 32
+		if kind == "float64" {
+			bits = 64
 		}
-		switch bits {
-		case 8:
-			return int8(value), nil
-		case 16:
-			return int16(value), nil
-		case 32:
-			return int32(value), nil
-		default:
-			return value, nil
+		value, err := strconv.ParseFloat(text, bits)
+		if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
+			return opcda.Variant{}, fmt.Errorf("invalid finite %s value %q", kind, text)
 		}
-	case "uint8", "uint16", "uint32", "uint64":
-		bits, _ := strconv.Atoi(kind[4:])
-		value, err := strconv.ParseUint(text, 10, bits)
-		if err != nil {
-			return nil, fmt.Errorf("invalid %s value %q: %w", kind, text, err)
+		if bits == 32 {
+			return opcda.Variant{Type: opcda.VTR4, Value: float32(value)}, nil
 		}
-		switch bits {
-		case 8:
-			return uint8(value), nil
-		case 16:
-			return uint16(value), nil
-		case 32:
-			return uint32(value), nil
-		default:
-			return value, nil
-		}
-	}
-
-	bits := 32
-	switch kind {
-	case "float32":
-	case "float64":
-		bits = 64
+		return opcda.Variant{Type: opcda.VTR8, Value: value}, nil
 	default:
-		return nil, fmt.Errorf(
+		return opcda.Variant{}, fmt.Errorf(
 			"unsupported write type %q (see 'opcda help write')",
 			kind,
 		)
 	}
-	value, err := strconv.ParseFloat(text, bits)
-	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) {
-		return nil, fmt.Errorf("invalid finite %s value %q", kind, text)
+}
+
+func parseSigned[T int8 | int16 | int32 | int64](
+	text string,
+	vt opcda.VariantType,
+) (opcda.Variant, error) {
+	value, err := strconv.ParseInt(text, 10, 8*binary.Size(T(0)))
+	if err != nil {
+		return opcda.Variant{}, fmt.Errorf("invalid %T value %q: %w", T(0), text, err)
 	}
-	if bits == 32 {
-		return float32(value), nil
+	return opcda.Variant{Type: vt, Value: T(value)}, nil
+}
+
+func parseUnsigned[T uint8 | uint16 | uint32 | uint64](
+	text string,
+	vt opcda.VariantType,
+) (opcda.Variant, error) {
+	value, err := strconv.ParseUint(text, 10, 8*binary.Size(T(0)))
+	if err != nil {
+		return opcda.Variant{}, fmt.Errorf("invalid %T value %q: %w", T(0), text, err)
 	}
-	return value, nil
+	return opcda.Variant{Type: vt, Value: T(value)}, nil
 }

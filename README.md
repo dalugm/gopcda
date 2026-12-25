@@ -77,7 +77,7 @@ func read(id string) error {
 		return errors.Join(err, fmt.Errorf("%s: %s", id, result.Quality.Description()))
 	}
 	timestamp := result.SourceTimestamp.Format(time.RFC3339Nano)
-	fmt.Printf("%s = %v at %s\n", id, result.Value, timestamp)
+	fmt.Printf("%s = %v at %s\n", id, result.Variant.Value, timestamp)
 	return err
 }
 ```
@@ -94,6 +94,10 @@ With good quality, the output looks like this.
 ```text
 Pump.Speed = 12.5 at 2026-01-01T00:00:00.0000001Z
 ```
+
+Reads, properties and writes share [`opcda.Variant`](docs/values.md).
+`result.Variant.Type` preserves the OPC type and `result.Variant.Value`
+holds the decoded Go value.
 
 A completed read can return a sample alongside a cleanup error. The program
 prints the good sample and still reports the error.

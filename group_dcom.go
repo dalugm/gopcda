@@ -16,8 +16,9 @@ import (
 )
 
 type registeredItem struct {
-	handle, client, rights uint32
-	canonical              uint16
+	handle, client uint32
+	rights         AccessRights
+	canonical      VariantType
 }
 type persistentGroup struct {
 	bindCtx                       context.Context

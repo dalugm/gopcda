@@ -87,6 +87,7 @@ Examples
 		summary: "Read one or more items from the device or cache",
 		args:    "[--source cache|device] ITEM_ID...",
 		details: `The default source is device. Use --source cache for cached values.
+Each sample includes the decoded type (type) and the OPC type (variantType).
 
 Examples
   opcda read Pump.Speed
@@ -97,6 +98,7 @@ Examples
 		summary: "Write a value to one item",
 		args:    "ITEM_ID VALUE [TYPE]",
 		details: `The default type is float32.
+The confirmation reports the requested value, type and variantType.
 
 Write types
   bool, string, float32, float64

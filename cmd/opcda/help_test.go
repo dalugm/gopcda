@@ -87,7 +87,7 @@ func TestHelpFlagsAsData(t *testing.T) {
 		t.Fatalf("expected a literal ItemID, got %+v, %v", read, err)
 	}
 	write, err := parseCommand([]string{"write", "Batch.Name", "-h", "string"})
-	if err != nil || write.writeValue != "-h" {
+	if err != nil || write.writeValue.Value != "-h" {
 		t.Fatalf("expected a literal string value, got %+v, %v", write, err)
 	}
 }

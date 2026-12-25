@@ -93,7 +93,8 @@ func TestBatchReadDeferredVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := r.result(0, "A"), r.result(1, "B")
-	if first.Value != float32(12.5) || second.Value != float32(22.5) {
+	if first.Variant != (Variant{Type: VTR4, Value: float32(12.5)}) ||
+		second.Variant != (Variant{Type: VTR4, Value: float32(22.5)}) {
 		t.Fatalf("repeated markers mixed up values: %+v %+v", first, second)
 	}
 	put(116, 0xc0040007)
@@ -105,7 +106,8 @@ func TestBatchReadDeferredVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second = r.result(0, "A"), r.result(1, "B")
-	if first.Value != float32(12.5) || first.Error != nil || second.Error == nil {
+	if first.Variant != (Variant{Type: VTR4, Value: float32(12.5)}) || first.Error != nil ||
+		second.Error == nil {
 		t.Fatalf("%+v %+v", first, second)
 	}
 	for n := range b {
@@ -117,8 +119,8 @@ func TestBatchReadDeferredVariants(t *testing.T) {
 }
 
 func TestBatchWriteArrays(t *testing.T) {
-	a, _ := writeVariant(float32(1))
-	b, _ := writeVariant(float64(2))
+	a, _ := writeVariant(Variant{Type: VTR4, Value: float32(1)})
+	b, _ := writeVariant(Variant{Type: VTR8, Value: float64(2)})
 	wire, err := ndr.Marshal(
 		&batchWriteRequest{handles: []uint32{7, 9}, values: []*oaut.Variant{a, b}},
 	)
@@ -174,7 +176,7 @@ func BenchmarkReadGroup1000(b *testing.B) {
 		states: make([]*binding.ItemState, count),
 		errors: make([]int32, count),
 	}
-	v, err := writeVariant(float32(42))
+	v, err := writeVariant(Variant{Type: VTR4, Value: float32(42)})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -196,7 +198,8 @@ func BenchmarkReadGroup1000(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		out, err := c.readAll(ctx, 1, true)
-		if err != nil || len(out) != count || out[0].Value != float32(42) {
+		if err != nil || len(out) != count ||
+			out[0].Variant != (Variant{Type: VTR4, Value: float32(42)}) {
 			b.Fatalf("read %d items: %v", len(out), err)
 		}
 	}
@@ -277,7 +280,7 @@ func BenchmarkDecodeRead1000(b *testing.B) {
 	const count = 1000
 	states := make([]*binding.ItemState, count)
 	for i := range states {
-		v, err := writeVariant(float32(i))
+		v, err := writeVariant(Variant{Type: VTR4, Value: float32(i)})
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -302,7 +305,7 @@ func BenchmarkDecodeRead1000(b *testing.B) {
 		for i := range out {
 			out[i] = response.result(i, "A")
 		}
-		if out[count-1].Value != float32(count-1) {
+		if out[count-1].Variant != (Variant{Type: VTR4, Value: float32(count - 1)}) {
 			b.Fatal(out[count-1])
 		}
 	}

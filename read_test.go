@@ -40,7 +40,7 @@ func TestReadFloatQualityAndTime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Value != float32(12.5) || result.Quality != 0xc0 ||
+	if result.Variant != (Variant{Type: VTR4, Value: float32(12.5)}) || result.Quality != 0xc0 ||
 		result.SourceTimestamp != time.Unix(0, 0).UTC() {
 		t.Fatalf("%+v", result)
 	}
@@ -221,21 +221,41 @@ func TestAddOneItemResultAndFailure(t *testing.T) {
 
 func TestReadScalarTypes(t *testing.T) {
 	for _, tt := range []struct {
-		vt   uint16
 		bits uint32
-		want any
-	}{{3, 0xfffffffe, int32(-2)}, {11, 0xffff, true}, {11, 0, false}, {19, 0xffffffff, uint32(0xffffffff)}} {
+		want Variant
+	}{
+		{0xfffffffe, Variant{Type: VTI4, Value: int32(-2)}},
+		{0xfffffffe, Variant{Type: VTInt, Value: int32(-2)}},
+		{0xffffffff, Variant{Type: VTUI4, Value: uint32(0xffffffff)}},
+		{0xffffffff, Variant{Type: VTUint, Value: uint32(0xffffffff)}},
+		{0xffff, Variant{Type: VTBool, Value: true}},
+		{0, Variant{Type: VTBool, Value: false}},
+		{0, Variant{Type: VTEmpty}},
+		{0, Variant{Type: VTNull}},
+	} {
 		b := readFixture()
-		binary.LittleEndian.PutUint16(b[48:], tt.vt)
-		binary.LittleEndian.PutUint32(b[56:], uint32(tt.vt))
-		binary.LittleEndian.PutUint32(b[60:], tt.bits)
+		binary.LittleEndian.PutUint16(b[48:], uint16(tt.want.Type))
+		binary.LittleEndian.PutUint32(b[56:], uint32(tt.want.Type))
+		if tt.want.Type == VTEmpty || tt.want.Type == VTNull {
+			// The HRESULT array follows the discriminant without a payload.
+			b = append(b[:60], b[64:]...)
+		} else {
+			binary.LittleEndian.PutUint32(b[60:], tt.bits)
+		}
 		r := batchReadResponse{count: 1}
 		if err := ndr.Unmarshal(b, &r); err != nil {
-			t.Fatal(err)
+			t.Fatalf("type %s: %v", tt.want.Type, err)
 		}
 		v, err := r.singleResult("A")
-		if err != nil || v.Value != tt.want {
-			t.Fatalf("vt=%d value=%+v error=%v", tt.vt, v, err)
+		if err != nil || v.Variant != tt.want {
+			t.Fatalf("single read: got %+v, want %+v, error=%v", v, tt.want, err)
+		}
+		row := r.result(0, "A")
+		if row.Error != nil || row.Variant != tt.want {
+			t.Fatalf("group read: got %+v, want %+v", row, tt.want)
+		}
+		if got := valueRoundTrip(t, row.Variant); got != tt.want {
+			t.Fatalf("write-back: got %+v, want %+v", got, tt.want)
 		}
 	}
 	r := batchReadResponse{count: 1, errors: []int32{0}}

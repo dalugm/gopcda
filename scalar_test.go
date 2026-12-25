@@ -15,7 +15,7 @@ import (
 func TestWriteScalarTypes(t *testing.T) {
 	for _, tc := range []struct {
 		value any
-		vt    uint16
+		vt    VariantType
 		bits  uint64
 		width int
 	}{
@@ -34,7 +34,7 @@ func TestWriteScalarTypes(t *testing.T) {
 		{Currency(-12345), VTCY, 0xffffffffffffcfc7, 8},
 		{time.Unix(0, 0).UTC(), VTDate, math.Float64bits(25569), 8},
 	} {
-		v, err := writeVariant(tc.value)
+		v, err := writeVariant(Variant{Type: tc.vt, Value: tc.value})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,13 +47,13 @@ func TestWriteScalarTypes(t *testing.T) {
 		for i := 0; i < tc.width; i++ {
 			got |= uint64(b[off+i]) << (8 * i)
 		}
-		if binary.LittleEndian.Uint16(b[8:]) != tc.vt ||
+		if binary.LittleEndian.Uint16(b[8:]) != uint16(tc.vt) ||
 			binary.LittleEndian.Uint32(b[16:]) != uint32(tc.vt) ||
 			got != tc.bits {
 			t.Fatalf("%T: incorrect VARIANT: %x", tc.value, b)
 		}
 		value, err := decodeTestVariant(b)
-		if err != nil || !reflect.DeepEqual(value, tc.value) {
+		if err != nil || value.Type != tc.vt || !reflect.DeepEqual(value.Value, tc.value) {
 			t.Fatalf("%T round trip: %v, %v", tc.value, value, err)
 		}
 	}
@@ -72,7 +72,7 @@ func TestStringVariantWire(t *testing.T) {
 		{"\U0001f680", []uint16{0xd83d, 0xde80}},
 		{"\u03a9\x00\U0001f680\x00", []uint16{0x03a9, 0, 0xd83d, 0xde80, 0}},
 	} {
-		v, err := writeVariant(tc.text)
+		v, err := writeVariant(Variant{Type: VTBSTR, Value: tc.text})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -116,18 +116,18 @@ func TestStringVariantWire(t *testing.T) {
 		); err != nil {
 			t.Fatal(err)
 		}
-		value, err := scalarValue(&decoded)
-		if err != nil || value != tc.text {
-			t.Fatalf("BSTR round trip: %q, %v", value, err)
+		value, err := readVariant(&decoded, 0)
+		if err != nil || value != (Variant{Type: VTBSTR, Value: tc.text}) {
+			t.Fatalf("BSTR round trip: %#v, %v", value, err)
 		}
 	}
-	if _, err := writeVariant("\xff"); err == nil {
+	if _, err := writeVariant(Variant{Type: VTBSTR, Value: "\xff"}); err == nil {
 		t.Fatal("accepted invalid UTF-8")
 	}
 }
 
 func TestBSTRMalformedLengths(t *testing.T) {
-	v, err := writeVariant("a\x00")
+	v, err := writeVariant(Variant{Type: VTBSTR, Value: "a\x00"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestBSTRMalformedLengths(t *testing.T) {
 
 func TestMixedBatchWriteWire(t *testing.T) {
 	values := make([]*oaut.Variant, 0, 3)
-	for _, x := range []any{"A", uint64(math.MaxUint64), ""} {
+	for _, x := range []Variant{{Type: VTBSTR, Value: "A"}, {Type: VTUI8, Value: uint64(math.MaxUint64)}, {Type: VTBSTR, Value: ""}} {
 		v, err := writeVariant(x)
 		if err != nil {
 			t.Fatal(err)

@@ -17,10 +17,10 @@ import (
 func reportTimeout(ctx context.Context, out io.Writer, err error, phase string,
 	elapsed, commandTimeout, networkTimeout time.Duration,
 ) {
-	var networkErr net.Error
-	if !errors.Is(err, context.DeadlineExceeded) &&
-		(!errors.As(err, &networkErr) || !networkErr.Timeout()) {
-		return
+	if !errors.Is(err, context.DeadlineExceeded) {
+		if networkErr, ok := errors.AsType[net.Error](err); !ok || !networkErr.Timeout() {
+			return
+		}
 	}
 	state := "active"
 	switch ctx.Err() {

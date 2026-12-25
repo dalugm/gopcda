@@ -98,8 +98,10 @@ func TestCommandTimeoutDiagnosticsPreservePhaseAndCause(t *testing.T) {
 					t.Fatalf("lost original error: %v", err)
 				}
 				if tt.name == "network error" {
-					var networkErr *net.OpError
-					if !errors.As(err, &networkErr) || !networkErr.Timeout() {
+					if networkErr, ok := errors.AsType[*net.OpError](
+						err,
+					); !ok ||
+						!networkErr.Timeout() {
 						t.Fatalf("lost network timeout: %v", err)
 					}
 				}

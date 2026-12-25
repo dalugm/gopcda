@@ -81,14 +81,13 @@ func runRead(
 }
 
 type readOutput struct {
-	ItemID             string          `json:"itemId"`
-	Value              json.RawMessage `json:"value"`
-	Type               string          `json:"type"`
-	Quality            string          `json:"quality"`
-	QualityClass       string          `json:"qualityClass"`
-	QualityDescription string          `json:"qualityDescription"`
-	Timestamp          string          `json:"timestamp"`
-	TimestampMs        int64           `json:"timestampMs"`
+	ItemID string `json:"itemId"`
+	valueOutput
+	Quality            string `json:"quality"`
+	QualityClass       string `json:"qualityClass"`
+	QualityDescription string `json:"qualityDescription"`
+	Timestamp          string `json:"timestamp"`
+	TimestampMS        int64  `json:"timestampMs"`
 }
 
 func qualityClass(q opcda.Quality) string {
@@ -105,19 +104,18 @@ func qualityClass(q opcda.Quality) string {
 }
 
 func formatReadResult(r *opcda.ReadResult) (readOutput, error) {
-	value, err := json.Marshal(r.Value)
+	value, err := formatValue(r.Variant)
 	if err != nil {
 		return readOutput{}, err
 	}
 	return readOutput{
 		ItemID:             r.ItemID,
-		Value:              value,
-		Type:               fmt.Sprintf("%T", r.Value),
+		valueOutput:        value,
 		Quality:            fmt.Sprintf("0x%04X", r.Quality),
 		QualityClass:       qualityClass(r.Quality),
 		QualityDescription: r.Quality.Description(),
 		Timestamp:          r.SourceTimestamp.UTC().Format(time.RFC3339Nano),
-		TimestampMs:        r.SourceTimestamp.UnixMilli(),
+		TimestampMS:        r.SourceTimestamp.UnixMilli(),
 	}, nil
 }
 

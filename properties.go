@@ -14,13 +14,14 @@ const PropertyItemDescription uint32 = 101
 
 // ItemProperty holds one advertised property and its independently read value.
 // Name describes the property (for example "Item Description"), not the item.
-// DataType is the server-advertised VARIANT type. Error preserves property-level
-// HRESULTs or unsupported value types; Value must not be used when Error is set.
+// DataType is the type advertised by QueryAvailableProperties. Variant.Type
+// is the actual type returned by GetItemProperties and may differ. Check
+// Error before using Variant.
 type ItemProperty struct {
 	ID       uint32
 	Name     string
-	DataType uint16
-	Value    any
+	DataType VariantType
+	Variant  Variant
 	Error    error `json:"-"`
 }
 
@@ -30,8 +31,8 @@ type ItemProperty struct {
 // successful string value. Unsupported value types have per-property errors.
 // Interface, transport and malformed-response failures are returned separately.
 // If the query succeeds but cleanup fails, the results are returned with the error.
-// A non-nil slice, even if empty, means the query completed; inspect each Error
-// before using that property's Value.
+// A non-nil slice, even if empty, means the query completed. Inspect each
+// property's Error before using its Variant.
 func (s *Server) ItemProperties(ctx context.Context, itemID string) ([]ItemProperty, error) {
 	if err := validateItemID(itemID); err != nil {
 		return nil, s.operationError(ctx, err)
@@ -110,7 +111,7 @@ func readProperties(
 		p := ItemProperty{
 			ID:       propertyID,
 			Name:     available.Descriptions[i],
-			DataType: available.DataTypes[i],
+			DataType: VariantType(available.DataTypes[i]),
 		}
 		if values.Errors[i] < 0 {
 			p.Error = hresultError(
@@ -121,7 +122,7 @@ func readProperties(
 		} else if values.Data[i] == nil {
 			p.Error = fmt.Errorf("property %d: missing VARIANT", propertyID)
 		} else {
-			p.Value, p.Error = scalarValue(values.Data[i])
+			p.Variant, p.Error = readVariant(values.Data[i], 0)
 		}
 		result[i] = p
 	}

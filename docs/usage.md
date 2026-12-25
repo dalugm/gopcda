@@ -140,7 +140,9 @@ independent.
 `server.ItemProperties(ctx, id)` queries and reads advertised properties
 through `IOPCItemProperties` without creating a group. A non-nil empty
 slice means the server advertised none. Inspect each `ItemProperty.Error`
-before using its value. A completed result can accompany a cleanup error.
+before using its `Variant`. The advertised type is `p.DataType`, the returned
+type is `p.Variant.Type` and the decoded payload is `p.Variant.Value`.
+A completed result can accompany a cleanup error.
 
 | Property ID | Meaning |
 | --- | --- |
@@ -148,7 +150,7 @@ before using its value. A completed result can accompany a cleanup error.
 | 3 | Quality word |
 | 5 | Server-advertised access rights |
 | 100 | Engineering units |
-| 101 (`opcda.PropertyItemDescription`) | Optional description in `Value`. `Name` labels the property itself. |
+| 101 (`opcda.PropertyItemDescription`) | Optional description in `Variant.Value`. `Name` labels the property itself. |
 | 102, 103 | High and low engineering limits |
 
 A missing property, an empty description and a failed property read are
@@ -160,6 +162,12 @@ distinct outcomes. See [CLI property output](cli.md#properties) for examples.
 then removes the group. A failed read returns a nil result. If the read
 completed before cleanup failed, preserve both the non-nil result and the
 error. Check [quality](#errors-and-data-quality) before using the sample.
+
+`ReadItem`, `ReadItems` and `ReadAll` return each sample as an
+[`opcda.Variant`](values.md). Given `v := result.Variant`, inspect `v.Type` for
+the VARTYPE returned by the server and use `v.Value` for the decoded payload.
+Check each group result's `Error` first. A failed row has a zero-value
+`Variant`, which also represents a successful `VT_EMPTY` read.
 
 See the [complete Go program](../README.md#read-an-item) for a single
 device read with quality checks and session cleanup.
@@ -274,7 +282,7 @@ func poll(ctx context.Context, group *opcda.Group) error {
 			case !r.Quality.IsGood():
 				fmt.Fprintln(os.Stderr, r.ItemID, r.Quality.Description())
 			default:
-				fmt.Println(r.ItemID, r.Value, r.SourceTimestamp)
+				fmt.Println(r.ItemID, r.Variant.Value, r.SourceTimestamp)
 			}
 		}
 		if err != nil {
@@ -299,9 +307,12 @@ from 1 through 4,294,967,295 and a deadband percentage from 0 through 100.
 `AddItems` returns `[]opcda.Item` in request order, including duplicates and
 items canceled before dispatch. Each entry is a snapshot. Repeated IDs reuse
 the registration and cached metadata. The `uint32` client and server handles
-belong to the current session. For a successful registration, inspect
-`CanonicalType` for the [VARTYPE](values.md#type-mapping) and test
-`item.AccessRights & opcda.AccessWrite != 0` for advertised write access.
+belong to the current group registration. Keep the ItemID across reconnects
+and call `AddItems` again if you need the new handles.
+
+After registration succeeds, inspect `item.CanonicalType` for the
+[VARTYPE](values.md#type-mapping). Use `item.AccessRights.CanRead()` and
+`item.AccessRights.CanWrite()` to check the access the server advertises.
 The server decides permissions on each operation.
 
 | Call | Result order |
@@ -340,10 +351,15 @@ connection, including temporary groups.
 
 ## Writing values
 
-Use `server.WriteItem(ctx, id, value)` for one occasional write. It uses a
+Use `server.WriteItem(ctx, id, variant)` for one occasional write. It uses a
 temporary group. A non-nil `*opcda.WriteResult` means the server acknowledged
 the write, even if a later cleanup step failed. A nil result means you need
 to inspect the error to determine the outcome.
+
+Both write methods require an [`opcda.Variant`](values.md#choosing-a-write-type).
+Pass `result.Variant` to retain a sample's VARTYPE when writing it back.
+For a new value, check the target's `Item.CanonicalType` from a successful
+`AddItems` call and choose a [matching payload](values.md#type-mapping).
 
 For repeated writes, register targets once and call `group.WriteItems(ctx, requests)`.
 An empty or nil slice sends no write RPC. Use each ItemID once per call.

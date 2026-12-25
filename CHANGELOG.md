@@ -14,8 +14,13 @@
 | `server.Close(ctx)` | `server.CloseContext(ctx)` for the same deadline, or `server.Close()` for the default 10-second timeout |
 | `group.AddItems` returning `[]*opcda.Item` | `[]opcda.Item`. Update interface signatures and remove nil checks on individual entries. Keep checking `item.Error`. |
 | `Item.ClientHandle` and `Item.ServerHandle` as `int` | Both handles are now `uint32`. |
+| `Variant.Type`, `Array.ElementType`, `Item.CanonicalType`, `ItemProperty.DataType` and `VT*` constants | Use `opcda.VariantType` with `String()`, `IsArray()` and `IsByRef()`. Convert raw codes with `opcda.VariantType(code)`. |
+| `Item.AccessRights`, `AccessRead` and `AccessWrite` | Use `opcda.AccessRights` with `CanRead()` and `CanWrite()`. Convert raw masks with `opcda.AccessRights(mask)`. |
 | `group.Read(ctx, source)` | `group.ReadAll(ctx, source)`. Use `ReadItems` for an explicit selection. |
-| `err := server.WriteItem(ctx, id, value)` | `result, err := server.WriteItem(ctx, id, value)`. A non-nil result confirms acknowledgement. |
+| `ReadResult.Value` as `any` | `ReadResult.Variant` of type `opcda.Variant`. Use `result.Variant.Value` for the Go payload or pass `result.Variant` to writes to preserve the VARTYPE. |
+| `ItemProperty.Value` | `ItemProperty.Variant` preserves the returned type and payload. `DataType` still holds the advertised type. |
+| Bare Go values in `VTVariant` arrays | Wrap each element in `opcda.Variant`. Homogeneous arrays still take plain payloads matching `ElementType`. |
+| `err := server.WriteItem(ctx, id, value)` | `result, err := server.WriteItem(ctx, id, variant)` requires an `opcda.Variant`. A non-nil result confirms acknowledgement. |
 | `group.Write(ctx, values)` | `group.WriteItems(ctx, requests)` takes `[]opcda.WriteRequest` and returns `([]opcda.WriteResult, error)` in request order. Every occurrence of a duplicate ItemID is rejected locally. |
 | `result.SourceTimestampMs` | `result.SourceTimestamp.UnixMilli()`. The new UTC `time.Time` field retains 100 ns FILETIME precision. |
 | `opcda.QualityIsGood(q)`, `QualityIsBad(q)`, `QualityIsUncertain(q)` | `q.IsGood()`, `q.IsBad()`, `q.IsUncertain()` on `result.Quality`, now an unsigned 16-bit `opcda.Quality` |
@@ -23,6 +28,12 @@
 
 ### Other changes
 
+- CLI `properties` reports the actual `variantType` alongside the advertised
+  `dataType` and unwraps BYREF payloads in `value`.
+- CLI `read`, `watch` and `write` add `variantType` alongside `type` to show
+  the OPC VARTYPE. BYREF samples and explicit write types
+  now expose the payload directly in `value`. Write confirmations describe
+  the requested type and value.
 - `ServerConfig` omits `Password` from `%#v` diagnostics.
 - Both write methods expose `WriteClamped` when the server limits the output.
   The CLI reports `"clamped": true` in its confirmation.

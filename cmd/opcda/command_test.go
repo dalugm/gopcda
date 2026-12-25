@@ -15,7 +15,7 @@ import (
 
 type fakeServer struct {
 	browses     int
-	written     any
+	written     opcda.Variant
 	writes      int
 	writeStatus opcda.WriteStatus
 	closed      bool
@@ -62,7 +62,7 @@ func (f *fakeServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, 
 	}
 	return &opcda.ReadResult{
 		ItemID:          id,
-		Value:           float32(12.5),
+		Variant:         opcda.Variant{Type: opcda.VTR4, Value: float32(12.5)},
 		Quality:         0x18,
 		SourceTimestamp: time.UnixMilli(1000).UTC(),
 	}, nil
@@ -71,7 +71,7 @@ func (f *fakeServer) ReadItem(_ context.Context, id string) (*opcda.ReadResult, 
 func (f *fakeServer) WriteItem(
 	_ context.Context,
 	id string,
-	value any,
+	value opcda.Variant,
 ) (*opcda.WriteResult, error) {
 	f.id = id
 	f.written = value
@@ -140,6 +140,7 @@ func TestCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 			if f.id != args[1] || value["value"] != 12.5 || value["qualityClass"] != "bad" ||
+				value["type"] != "float32" || value["variantType"] != "VT_R4" ||
 				value["qualityDescription"] != "Bad (communication failure)" ||
 				value["quality"] != "0x0018" ||
 				value["timestamp"] != "1970-01-01T00:00:01Z" {

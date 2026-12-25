@@ -24,22 +24,29 @@ func FuzzVariantNDR(f *testing.F) {
 	for range maxVariantLevels - 1 {
 		nested = Variant{Type: VTByRef | VTVariant, Value: nested}
 	}
-	for _, seed := range []any{
-		Variant{Type: VTEmpty},
-		int32(1), float64(-2.5), Currency(-12345),
-		time.Unix(0, 0).UTC(),
-		Decimal{Lo: 12345, Scale: 2},
-		"", "a\x00\U0001f600\x00", nested,
-		Array{ElementType: VTR4},
-		Array{ElementType: VTBSTR, Bounds: []ArrayBound{{Count: 2}}, Values: []any{"", "x\x00"}},
-		Array{
+	for _, seed := range []Variant{
+		{Type: VTEmpty},
+		{Type: VTNull},
+		{Type: VTInt, Value: int32(1)},
+		{Type: VTUint, Value: uint32(1)},
+		{Type: VTI4, Value: int32(1)},
+		{Type: VTR8, Value: float64(-2.5)},
+		{Type: VTCY, Value: Currency(-12345)},
+		{Type: VTDate, Value: time.Unix(0, 0).UTC()},
+		{Type: VTDecimal, Value: Decimal{Lo: 12345, Scale: 2}},
+		{Type: VTBSTR, Value: ""},
+		{Type: VTBSTR, Value: "a\x00\U0001f600\x00"},
+		nested,
+		{Type: VTArray | VTR4, Value: Array{ElementType: VTR4}},
+		{Type: VTArray | VTBSTR, Value: Array{ElementType: VTBSTR, Bounds: []ArrayBound{{Count: 2}}, Values: []any{"", "x\x00"}}},
+		{Type: VTArray | VTVariant, Value: Array{
 			ElementType: VTVariant,
 			Bounds:      []ArrayBound{{Lower: -1, Count: 2}, {Count: 1}},
 			Values: []any{
 				Variant{Type: VTByRef | VTI4, Value: int32(2)},
 				Variant{Type: VTBSTR, Value: "nested"},
 			},
-		},
+		}},
 	} {
 		v, err := writeVariant(seed)
 		if err != nil {

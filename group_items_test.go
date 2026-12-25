@@ -15,8 +15,33 @@ import (
 	itemmgt "github.com/oiweiwei/go-opcda/opc/opcda/iopcitemmgt/v0"
 )
 
+func TestAccessRights(t *testing.T) {
+	for _, tt := range []struct {
+		rights AccessRights
+		read   bool
+		write  bool
+	}{
+		{0, false, false},
+		{AccessRead, true, false},
+		{AccessWrite, false, true},
+		{AccessRead | AccessWrite, true, true},
+		{0x80000000, false, false},
+		{0x80000000 | AccessRead, true, false},
+	} {
+		if tt.rights.CanRead() != tt.read || tt.rights.CanWrite() != tt.write {
+			t.Errorf(
+				"rights %#x: CanRead() = %t, CanWrite() = %t",
+				tt.rights,
+				tt.rights.CanRead(),
+				tt.rights.CanWrite(),
+			)
+		}
+	}
+}
+
 func TestItemAccessConstantsMatchBindings(t *testing.T) {
-	if AccessRead != uint32(binding.Readable) || AccessWrite != uint32(binding.Writeable) {
+	if AccessRead != AccessRights(binding.Readable) ||
+		AccessWrite != AccessRights(binding.Writeable) {
 		t.Fatalf(
 			"access constants differ from bindings: read=%#x write=%#x",
 			AccessRead,
@@ -30,8 +55,8 @@ func TestGroupAddItemsPreservesRegistrationMetadata(t *testing.T) {
 	persistent.nextClientHandle = 0x7fffffff
 	g := &Group{server: &Server{ctx: t.Context(), conn: c}, id: 1}
 	want := map[string]struct {
-		canonical uint16
-		rights    uint32
+		canonical VariantType
+		rights    AccessRights
 	}{
 		"read only":  {VTR8, AccessRead},
 		"write only": {VTBool, AccessWrite},
@@ -52,13 +77,14 @@ func TestGroupAddItemsPreservesRegistrationMetadata(t *testing.T) {
 				metadata := want[id]
 				item := &binding.ItemResult{
 					Server:            req.clients[i],
-					CanonicalDataType: metadata.canonical,
-					AccessRights:      metadata.rights,
+					CanonicalDataType: uint16(metadata.canonical),
+					AccessRights:      uint32(metadata.rights),
 				}
 				if id == "missing" {
 					response.Return = sFalse // S_FALSE must preserve successful siblings.
 					response.Errors[i] = -1073479673
-					item.CanonicalDataType, item.AccessRights = VTR8, AccessRead|AccessWrite
+					item.CanonicalDataType = uint16(VTR8)
+					item.AccessRights = uint32(AccessRead | AccessWrite)
 				}
 				response.AddResults = append(response.AddResults, item)
 			}
@@ -128,8 +154,8 @@ func TestGroupAddItemsPreservesMetadataBeforeBatchFailure(t *testing.T) {
 			}
 			response := op.(*opcOp).resp.(*batchAddResponse)
 			for i := range response.items {
-				response.items[i].CanonicalDataType = VTArray | VTR8
-				response.items[i].AccessRights = AccessRead
+				response.items[i].CanonicalDataType = uint16(VTArray | VTR8)
+				response.items[i].AccessRights = uint32(AccessRead)
 			}
 			return nil
 		},

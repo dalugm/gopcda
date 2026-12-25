@@ -101,7 +101,7 @@ func TestGroupErrorsPreserveContextCausesAndResults(t *testing.T) {
 					reads: []ReadResult{
 						{
 							ItemID:          "A",
-							Value:           float32(2),
+							Variant:         Variant{Type: VTR4, Value: float32(2)},
 							Quality:         0x44,
 							SourceTimestamp: time.UnixMilli(1234).UTC(),
 						},

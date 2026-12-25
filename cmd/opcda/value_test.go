@@ -1,7 +1,6 @@
 package main
 
 import (
-	"reflect"
 	"testing"
 	"time"
 
@@ -11,19 +10,19 @@ import (
 func TestExtendedWriteParsing(t *testing.T) {
 	for _, tt := range []struct {
 		text, kind string
-		want       any
+		want       opcda.Variant
 	}{
-		{"-922337203685477.5808", "currency", opcda.Currency(-9223372036854775808)},
-		{"7.9228162514264337593543950335", "decimal", opcda.Decimal{Hi: 0xffffffff, Lo: 0xffffffffffffffff, Scale: 28}},
-		{"2026-09-15T10:00:00+08:00", "date", time.Date(2026, 9, 15, 2, 0, 0, 0, time.UTC)},
-		{"0x80004005", "error", opcda.ErrorCode(0x80004005)},
-		{"null", "null", opcda.Variant{Type: 1}},
-		{"", "empty", opcda.Variant{Type: 0}},
-		{"-123", "int", opcda.Variant{Type: 22, Value: int32(-123)}},
-		{"4294967295", "uint", opcda.Variant{Type: 23, Value: uint32(0xffffffff)}},
+		{"-922337203685477.5808", "currency", opcda.Variant{Type: opcda.VTCY, Value: opcda.Currency(-9223372036854775808)}},
+		{"7.9228162514264337593543950335", "decimal", opcda.Variant{Type: opcda.VTDecimal, Value: opcda.Decimal{Hi: 0xffffffff, Lo: 0xffffffffffffffff, Scale: 28}}},
+		{"2026-09-15T10:00:00+08:00", "date", opcda.Variant{Type: opcda.VTDate, Value: time.Date(2026, 9, 15, 2, 0, 0, 0, time.UTC)}},
+		{"0x80004005", "error", opcda.Variant{Type: opcda.VTError, Value: opcda.ErrorCode(0x80004005)}},
+		{"null", "null", opcda.Variant{Type: opcda.VTNull}},
+		{"", "empty", opcda.Variant{Type: opcda.VTEmpty}},
+		{"-123", "int", opcda.Variant{Type: opcda.VTInt, Value: int32(-123)}},
+		{"4294967295", "uint", opcda.Variant{Type: opcda.VTUint, Value: uint32(0xffffffff)}},
 	} {
 		got, err := parseWriteValue(tt.text, tt.kind)
-		if err != nil || !reflect.DeepEqual(got, tt.want) {
+		if err != nil || got != tt.want {
 			t.Fatalf("%s: got=%#v want=%#v err=%v", tt.kind, got, tt.want, err)
 		}
 	}

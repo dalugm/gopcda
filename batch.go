@@ -120,8 +120,8 @@ func (c *dcomConn) addItems(ctx context.Context, groupID int, ids []string) ([]I
 			v := registeredItem{
 				handle:    item.Server,
 				client:    clients[i],
-				rights:    item.AccessRights,
-				canonical: item.CanonicalDataType,
+				rights:    AccessRights(item.AccessRights),
+				canonical: VariantType(item.CanonicalDataType),
 			}
 			g.items[id] = v
 			g.orderedIDs = nil

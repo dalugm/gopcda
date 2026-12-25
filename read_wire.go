@@ -47,13 +47,13 @@ func readItemResult(id string, state *binding.ItemState, code int32) (ReadResult
 	if state == nil || state.Timestamp == nil || state.DataValue == nil {
 		return ReadResult{}, errors.New("read: missing item state or VARIANT")
 	}
-	value, err := scalarValue(state.DataValue)
+	v, err := readVariant(state.DataValue, 0)
 	if err != nil {
 		return ReadResult{}, err
 	}
 	return ReadResult{
 		ItemID:          id,
-		Value:           value,
+		Variant:         v,
 		Quality:         Quality(state.Quality),
 		SourceTimestamp: filetimeUTC(*state.Timestamp),
 	}, nil
