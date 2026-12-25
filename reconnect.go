@@ -303,7 +303,7 @@ func (r *sessionRecovery) register(
 		id:       g.id,
 		items:    make(map[string]error),
 	}
-	reg.revised.Store(g.updateRateMs)
+	reg.revised.Store(g.updateRateMS)
 	r.mu.Lock()
 	r.groups = append(r.groups, reg)
 	r.mu.Unlock()

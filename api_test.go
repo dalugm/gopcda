@@ -18,7 +18,7 @@ type apiConn struct {
 func (c *apiConn) addGroup(_ context.Context, _ string, rate int64, _ float32) (*Group, error) {
 	c.calls++
 	c.rate = rate
-	return &Group{updateRateMs: uint32(rate)}, nil
+	return &Group{updateRateMS: uint32(rate)}, nil
 }
 
 func (c *apiConn) readAll(_ context.Context, _ int, cache bool) ([]ReadResult, error) {

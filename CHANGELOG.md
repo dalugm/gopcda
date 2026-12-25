@@ -9,8 +9,8 @@
 | `ServerConfig.Password` in JSON | Set `cfg.Password` directly. JSON encoding and decoding now ignore this field. |
 | `server.GetServerStatus(ctx)` | `server.Status(ctx)` |
 | `ServerStatus.State` as `int` | `opcda.ServerState` (underlying `uint16`). Compare with `opcda.ServerRunning` and the other named states. |
-| `server.BrowseItemIDs(ctx)` | `server.BrowseItemIDs(ctx, "")` for an unfiltered flat browse |
-| `server.BrowseItemIDsFiltered(ctx, filter)` | `server.BrowseItemIDs(ctx, filter)` |
+| `server.BrowseItemIDs(ctx)` | `server.BrowseFlat(ctx, "")` for an unfiltered flat browse |
+| `server.BrowseItemIDsFiltered(ctx, filter)` | `server.BrowseFlat(ctx, filter)` |
 | `server.Close(ctx)` | `server.CloseContext(ctx)` for the same deadline, or `server.Close()` for the default 10-second timeout |
 | `group.AddItems` returning `[]*opcda.Item` | `[]opcda.Item`. Update interface signatures and remove nil checks on individual entries. Keep checking `item.Error`. |
 | `Item.ClientHandle` and `Item.ServerHandle` as `int` | Both handles are now `uint32`. |
@@ -43,6 +43,7 @@
   OPC item results, BYREF values or BSTR and VARIANT array elements.
 - Added `Server.Capabilities` and `opcda capabilities` to check DA 2 and DA 3
   server interfaces on demand without creating groups or accessing items.
+  The Go fields for `IOPCBrowse` and `IOPCItemIO` are `DA3Browse` and `DA3ItemIO`.
   The CLI keeps the four boolean fields and adds an
   `availableInterfacesByVersion` object. Decoders that assume all top-level
   values are booleans must handle this field separately.

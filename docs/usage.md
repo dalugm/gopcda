@@ -96,8 +96,8 @@ results are cached until the session is replaced.
 | --- | --- | --- | --- |
 | `BrowseAddressSpace` | `IOPCBrowseServerAddressSpace` | 1.0 and 2.0 | Browsing |
 | `ItemProperties` | `IOPCItemProperties` | 2.0 | Property queries |
-| `Browse` | `IOPCBrowse` | 3.0 | Detection only |
-| `ItemIO` | `IOPCItemIO` | 3.0 | Detection only |
+| `DA3Browse` | `IOPCBrowse` | 3.0 | Detection only |
+| `DA3ItemIO` | `IOPCItemIO` | 3.0 | Detection only |
 
 Check the returned error first. A false field on a successful probe means
 `E_NOINTERFACE`. A failed query or cleanup leaves the result uncached.
@@ -107,7 +107,8 @@ permissions. Group I/O uses `IOPCSyncIO` on servers that expose it, including
 
 ## Browsing
 
-If you know the full ItemID, [read it directly](#reading-one-item).
+An ItemID such as `Pump.Speed` identifies a point in the server's address
+space. If you know the full ItemID, [read it directly](#reading-one-item).
 The client preserves server-specific suffixes such as `.VALUE`. ItemIDs
 must be nonempty valid UTF-8 without NUL.
 
@@ -116,7 +117,7 @@ must be nonempty valid UTF-8 without NUL.
 | `server.QueryOrganization(ctx)` | Returns `opcda.NamespaceFlat` or `opcda.NamespaceHierarchical` without enumeration. |
 | `server.BrowseBranches(ctx, parent, filter)` | Immediate child branches on a hierarchical server. |
 | `server.BrowseLeaves(ctx, parent, filter)` | Immediate leaf ItemIDs on a hierarchical server. |
-| `server.BrowseItemIDs(ctx, filter)` | Flat search across the address space. An empty filter requests every item. |
+| `server.BrowseFlat(ctx, filter)` | Flat search across the address space. An empty filter requests every item. |
 
 Use `""` as the root parent or pass a returned branch ID unchanged.
 An empty filter matches all entries in the requested scope. The server

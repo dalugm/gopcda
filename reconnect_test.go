@@ -427,10 +427,10 @@ func TestTemporaryBrowseFailureKeepsSession(t *testing.T) {
 			first, state := newObjectCleanupServer(t, "")
 			state.hasMatches = true
 			state.browsePointer = groupSetupReference(t, sorfNoPing)
-			copy(state.browsePointer.Data[8:], enumStringIID.EncodeBinary())
+			copy(state.browsePointer.Data[8:], enumStringSyntaxUUID.EncodeBinary())
 			state.readErr = cause
 			s := connectTestSessions(t, true, first.conn, newRecoveryTestConn(2))
-			if _, err := s.BrowseItemIDs(t.Context(), "test"); !errors.Is(err, cause) {
+			if _, err := s.BrowseFlat(t.Context(), "test"); !errors.Is(err, cause) {
 				t.Fatalf("browse lost its transport error: %v", err)
 			}
 			next, err := s.recovery.admit(t.Context())

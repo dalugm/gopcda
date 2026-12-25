@@ -15,7 +15,7 @@ type server interface {
 	Status(context.Context) (*opcda.ServerStatus, error)
 	Capabilities(context.Context) (opcda.ServerCapabilities, error)
 	QueryOrganization(context.Context) (opcda.NamespaceOrganization, error)
-	BrowseItemIDs(context.Context, string) ([]string, error)
+	BrowseFlat(context.Context, string) ([]string, error)
 	BrowseBranches(context.Context, string, string) ([]string, error)
 	BrowseLeaves(context.Context, string, string) ([]string, error)
 	ItemProperties(context.Context, string) ([]opcda.ItemProperty, error)

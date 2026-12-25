@@ -195,7 +195,7 @@ func TestAvailableInterfacesByVersion(t *testing.T) {
 			},
 		},
 		{
-			opcda.ServerCapabilities{Browse: true, ItemIO: true},
+			opcda.ServerCapabilities{DA3Browse: true, DA3ItemIO: true},
 			map[string][]string{"1.0": {}, "2.0": {}, "3.0": {"IOPCBrowse", "IOPCItemIO"}},
 		},
 		{

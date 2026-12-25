@@ -15,7 +15,7 @@ type connection interface {
 	queryOrganization(ctx context.Context) (NamespaceOrganization, error)
 	browseItemIDs(ctx context.Context, query browseQuery) ([]string, error)
 	itemProperties(ctx context.Context, id string) ([]ItemProperty, error)
-	addGroup(ctx context.Context, name string, updateRateMs int64, deadband float32) (*Group, error)
+	addGroup(ctx context.Context, name string, updateRateMS int64, deadband float32) (*Group, error)
 	addItems(ctx context.Context, groupID int, itemIDs []string) ([]Item, error)
 	removeItems(ctx context.Context, groupID int, itemIDs []string) (map[string]error, error)
 	readAll(ctx context.Context, groupID int, cache bool) ([]ReadResult, error)

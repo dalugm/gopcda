@@ -18,8 +18,8 @@ import (
 )
 
 var (
-	browseIID     = iopcbrowse.BrowseServerAddressSpaceSyntaxUUID
-	enumStringIID = ienumstring.EnumStringSyntaxUUID
+	browseSyntaxUUID     = iopcbrowse.BrowseServerAddressSpaceSyntaxUUID
+	enumStringSyntaxUUID = ienumstring.EnumStringSyntaxUUID
 )
 
 // NamespaceOrganization describes how a DA2 server exposes its address space.
@@ -42,12 +42,12 @@ func (s *Server) QueryOrganization(ctx context.Context) (NamespaceOrganization, 
 	)
 }
 
-// BrowseItemIDs returns sorted, unique, full ItemIDs using OPC DA 2 flat
+// BrowseFlat returns sorted, unique, full ItemIDs using OPC DA 2 flat
 // browsing (OPC_FLAT). An empty filter requests the entire address space.
 // Filter syntax depends on the server. Use BrowseBranches or BrowseLeaves
 // to browse one level of a hierarchical namespace.
 // No groups are created or values read. Errors return no partial list.
-func (s *Server) BrowseItemIDs(ctx context.Context, filter string) ([]string, error) {
+func (s *Server) BrowseFlat(ctx context.Context, filter string) ([]string, error) {
 	return s.browse(ctx, browseQuery{kind: opcdabinding.BrowseTypeFlat, filter: filter})
 }
 
@@ -346,7 +346,7 @@ func withBrowseInterface[T any](
 	return withServerInterface(ctx, c, bind, serverInterface{
 		name:                  "DA2 browse",
 		iid:                   iopcbrowse.BrowseServerAddressSpaceIID,
-		syntax:                browseIID,
+		syntax:                browseSyntaxUUID,
 		releaseTimeout:        5 * time.Second,
 		discardOnReleaseError: true,
 	}, run)
@@ -380,7 +380,7 @@ func (c *dcomConn) enumerateItemIDs(
 	if browse.Return == sFalse && browse.IEnumString == nil {
 		return []string{}, nil
 	}
-	std, err := decodeStandardReference(browse.IEnumString.InterfacePointer(), enumStringIID)
+	std, err := decodeStandardReference(browse.IEnumString.InterfacePointer(), enumStringSyntaxUUID)
 	if err != nil {
 		return nil, fmt.Errorf("browse enumerator: %w", err)
 	}
@@ -403,7 +403,7 @@ func (c *dcomConn) enumerateItemIDs(
 			retErr = errors.Join(retErr, c.releaseRetiredObject(cleanup, std.OID))
 		}()
 	}
-	enumConn, err := bind(ctx, enumStringIID)
+	enumConn, err := bind(ctx, enumStringSyntaxUUID)
 	if err != nil {
 		return nil, fmt.Errorf("bind IEnumString: %w", err)
 	}

@@ -37,7 +37,7 @@ func (g *groupRegistration) restore(ctx context.Context, c connection) error {
 	g.id = -1
 	if err == nil {
 		g.id = group.id
-		g.restoredRate = group.updateRateMs
+		g.restoredRate = group.updateRateMS
 		if !g.active {
 			err = c.setGroupActive(ctx, g.id, false)
 			g.restoreErr = err

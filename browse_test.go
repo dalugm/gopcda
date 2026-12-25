@@ -136,7 +136,7 @@ func TestBrowseEnumeratorReference(t *testing.T) {
 	obj := make([]byte, 72)
 	binary.LittleEndian.PutUint32(obj, 0x574f454d)
 	binary.LittleEndian.PutUint32(obj[4:], 1)
-	copy(obj[8:], enumStringIID.EncodeBinary())
+	copy(obj[8:], enumStringSyntaxUUID.EncodeBinary())
 	binary.LittleEndian.PutUint32(obj[28:], 1)
 	binary.LittleEndian.PutUint64(obj[32:], 7)
 	binary.LittleEndian.PutUint64(obj[40:], 9)
@@ -152,11 +152,14 @@ func TestBrowseEnumeratorReference(t *testing.T) {
 	if err := ndr.Unmarshal(b, &r); err != nil {
 		t.Fatal(err)
 	}
-	std, err := decodeStandardReference(r.IEnumString.InterfacePointer(), enumStringIID)
+	std, err := decodeStandardReference(r.IEnumString.InterfacePointer(), enumStringSyntaxUUID)
 	if err != nil || std.OXID != 7 || std.IPID.Data1 != 1 {
 		t.Fatalf("%+v %v", std, err)
 	}
-	if _, err := decodeStandardReference(r.IEnumString.InterfacePointer(), browseIID); err == nil {
+	if _, err := decodeStandardReference(
+		r.IEnumString.InterfacePointer(),
+		browseSyntaxUUID,
+	); err == nil {
 		t.Fatal("accepted incorrect IID")
 	}
 	for n := range b {
@@ -168,7 +171,7 @@ func TestBrowseEnumeratorReference(t *testing.T) {
 	r.IEnumString.Data[0] = 0
 	if _, err := decodeStandardReference(
 		r.IEnumString.InterfacePointer(),
-		enumStringIID,
+		enumStringSyntaxUUID,
 	); err == nil {
 		t.Fatal("accepted invalid OBJREF")
 	}
@@ -194,13 +197,13 @@ func TestBrowseServerDisconnectCancels(t *testing.T) {
 			browse: func(ctx context.Context) ([]string, error) { disconnect(); <-ctx.Done(); return nil, ctx.Err() },
 		},
 	}
-	if _, err := s.BrowseItemIDs(context.Background(), ""); !errors.Is(err, context.Canceled) {
+	if _, err := s.BrowseFlat(context.Background(), ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	s.conn = &browseConnection{
 		browse: func(context.Context) ([]string, error) { t.Fatal("called after disconnect"); return nil, nil },
 	}
-	if _, err := s.BrowseItemIDs(context.Background(), ""); !errors.Is(err, context.Canceled) {
+	if _, err := s.BrowseFlat(context.Background(), ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

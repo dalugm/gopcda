@@ -264,7 +264,7 @@ func TestKeepaliveFailureRejectsServerOperations(t *testing.T) {
 		"status":     func() error { _, err := s.Status(t.Context()); return err },
 		"read":       func() error { _, err := s.ReadItem(t.Context(), "A"); return err },
 		"write":      func() error { _, err := s.WriteItem(t.Context(), "A", float32(1)); return err },
-		"browse":     func() error { _, err := s.BrowseItemIDs(t.Context(), ""); return err },
+		"browse":     func() error { _, err := s.BrowseFlat(t.Context(), ""); return err },
 		"properties": func() error { _, err := s.ItemProperties(t.Context(), "A"); return err },
 		"group":      func() error { _, err := s.AddGroup(t.Context(), "test", time.Second, 0); return err },
 	} {

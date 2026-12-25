@@ -17,8 +17,8 @@ import (
 type ServerCapabilities struct {
 	BrowseAddressSpace bool // IOPCBrowseServerAddressSpace (DA 1.x and 2.x)
 	ItemProperties     bool // IOPCItemProperties (DA 2.x)
-	Browse             bool // IOPCBrowse (DA 3.0)
-	ItemIO             bool // IOPCItemIO (DA 3.0)
+	DA3Browse          bool // IOPCBrowse (DA 3.0)
+	DA3ItemIO          bool // IOPCItemIO (DA 3.0)
 }
 
 // Capabilities queries the server interfaces without creating a group, browsing
@@ -94,8 +94,8 @@ func (c *dcomConn) probeCapabilities(
 			supported: &caps.BrowseAddressSpace,
 		},
 		interfaceQuery{iid: props.ItemPropertiesIID, supported: &caps.ItemProperties},
-		interfaceQuery{iid: iopcBrowseIID, supported: &caps.Browse},
-		interfaceQuery{iid: iopcItemIOIID, supported: &caps.ItemIO},
+		interfaceQuery{iid: iopcBrowseIID, supported: &caps.DA3Browse},
+		interfaceQuery{iid: iopcItemIOIID, supported: &caps.DA3ItemIO},
 	)
 	if err != nil {
 		err = fmt.Errorf("QueryInterface: %w", err)

@@ -11,7 +11,7 @@ import (
 type Group struct {
 	server       *Server
 	name         string
-	updateRateMs uint32
+	updateRateMS uint32
 	id           int // Session-local identity; never reused for another group.
 	registration *groupRegistration
 }
@@ -69,7 +69,7 @@ func (g *Group) RevisedUpdateRate() time.Duration {
 	if g.registration != nil {
 		return time.Duration(g.registration.revised.Load()) * time.Millisecond
 	}
-	return time.Duration(g.updateRateMs) * time.Millisecond
+	return time.Duration(g.updateRateMS) * time.Millisecond
 }
 
 // ReadAll synchronously reads all registered items from source.

@@ -72,10 +72,10 @@ func printCapabilities(out io.Writer, caps opcda.ServerCapabilities) error {
 	if caps.ItemProperties {
 		byVersion["2.0"] = append(byVersion["2.0"], "IOPCItemProperties")
 	}
-	if caps.Browse {
+	if caps.DA3Browse {
 		byVersion["3.0"] = append(byVersion["3.0"], "IOPCBrowse")
 	}
-	if caps.ItemIO {
+	if caps.DA3ItemIO {
 		byVersion["3.0"] = append(byVersion["3.0"], "IOPCItemIO")
 	}
 	encoder := json.NewEncoder(out)
@@ -86,5 +86,5 @@ func printCapabilities(out io.Writer, caps opcda.ServerCapabilities) error {
 		IOPCBrowse                   bool
 		IOPCItemIO                   bool
 		AvailableInterfacesByVersion map[string][]string `json:"availableInterfacesByVersion"`
-	}{caps.BrowseAddressSpace, caps.ItemProperties, caps.Browse, caps.ItemIO, byVersion})
+	}{caps.BrowseAddressSpace, caps.ItemProperties, caps.DA3Browse, caps.DA3ItemIO, byVersion})
 }

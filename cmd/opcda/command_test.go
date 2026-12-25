@@ -32,14 +32,14 @@ func (f *fakeServer) Status(context.Context) (*opcda.ServerStatus, error) {
 }
 
 func (f *fakeServer) Capabilities(context.Context) (opcda.ServerCapabilities, error) {
-	return opcda.ServerCapabilities{BrowseAddressSpace: true, ItemIO: true}, f.err
+	return opcda.ServerCapabilities{BrowseAddressSpace: true, DA3ItemIO: true}, f.err
 }
 
 func (f *fakeServer) QueryOrganization(context.Context) (opcda.NamespaceOrganization, error) {
 	return opcda.NamespaceHierarchical, f.err
 }
 
-func (f *fakeServer) BrowseItemIDs(_ context.Context, filter string) ([]string, error) {
+func (f *fakeServer) BrowseFlat(_ context.Context, filter string) ([]string, error) {
 	f.browses++
 	f.filter = filter
 	return []string{"A", "B"}, f.err

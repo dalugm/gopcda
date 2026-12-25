@@ -104,7 +104,7 @@ func newCapabilityServer(
 func TestCapabilitiesQueryAndRelease(t *testing.T) {
 	missing := hresult.ENointerface.Code
 	s, wire := newCapabilityServer(t, capabilityResponse(0, missing, 0, missing))
-	want := ServerCapabilities{BrowseAddressSpace: true, Browse: true}
+	want := ServerCapabilities{BrowseAddressSpace: true, DA3Browse: true}
 	var callers sync.WaitGroup
 	for range 8 {
 		callers.Go(func() {
@@ -220,7 +220,7 @@ func TestCapabilitiesAfterReconnect(t *testing.T) {
 	if _, err := s.ItemProperties(ctx, "Pump.Value"); !errors.Is(err, errServerObjectGone) {
 		t.Fatalf("failed to invalidate session: %v", err)
 	}
-	want.Browse, want.ItemIO = true, true
+	want.DA3Browse, want.DA3ItemIO = true, true
 	if got, err := s.Capabilities(ctx); err != nil || got != want {
 		t.Fatalf("replacement session = %+v, %v", got, err)
 	}

@@ -129,7 +129,7 @@ func (c *dcomConn) registerGroup(g *persistentGroup) (*Group, error) {
 		c.groups = make(map[int]*persistentGroup)
 	}
 	c.groups[c.nextGroupID] = g
-	return &Group{id: c.nextGroupID, updateRateMs: g.rate}, nil
+	return &Group{id: c.nextGroupID, updateRateMS: g.rate}, nil
 }
 
 func (c *dcomConn) openPersistentGroup(

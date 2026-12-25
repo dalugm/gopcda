@@ -233,9 +233,9 @@ func newObjectCleanupServer(t *testing.T, failure string) (*Server, *objectClean
 		bind: func(_ context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
 			var role string
 			switch {
-			case iid.Equals(enumStringIID):
+			case iid.Equals(enumStringSyntaxUUID):
 				role = "enumerator"
-			case iid.Equals(browseIID):
+			case iid.Equals(browseSyntaxUUID):
 				role = "browse"
 			case iid.Equals(rem.RemoteUnknownSyntaxV0_0.IfUUID):
 				role = "remote"
@@ -312,10 +312,10 @@ func TestBrowseFilterWithoutMatchesReleasesReferences(t *testing.T) {
 		server, state := newObjectCleanupServer(t, "")
 		if tt.withEnumerator {
 			pointer := groupSetupReference(t, 0)
-			copy(pointer.Data[8:], enumStringIID.EncodeBinary())
+			copy(pointer.Data[8:], enumStringSyntaxUUID.EncodeBinary())
 			state.browsePointer = pointer
 		}
-		ids, err := server.BrowseItemIDs(t.Context(), tt.filter)
+		ids, err := server.BrowseFlat(t.Context(), tt.filter)
 		if err != nil || len(ids) != 0 {
 			t.Fatalf("empty browse (enumerator=%t): ids=%v, err=%v", tt.withEnumerator, ids, err)
 		}
@@ -510,7 +510,7 @@ func TestEnumerationObjectLifetime(t *testing.T) {
 				flags = sorfNoPing
 			}
 			state.browsePointer = groupSetupReference(t, flags)
-			copy(state.browsePointer.Data[8:], enumStringIID.EncodeBinary())
+			copy(state.browsePointer.Data[8:], enumStringSyntaxUUID.EncodeBinary())
 			state.hasMatches = true
 			if mode == "canceled" {
 				state.readErr = context.Canceled
@@ -519,7 +519,7 @@ func TestEnumerationObjectLifetime(t *testing.T) {
 			p := newObjectPinger()
 			p.client = wire
 			server.conn.(*objectCleanupConnection).pinger.Store(p)
-			_, err := server.BrowseItemIDs(t.Context(), "")
+			_, err := server.BrowseFlat(t.Context(), "")
 			if !errors.Is(err, state.readErr) || !state.released || !state.closed["enumerator"] {
 				t.Fatalf("err=%v state=%+v", err, state)
 			}
@@ -541,7 +541,7 @@ func TestEnumerationObjectLifetime(t *testing.T) {
 
 func TestBrowseTimeoutRequestingEnumerator(t *testing.T) {
 	server, state := newObjectCleanupServer(t, "request enumerator")
-	_, err := server.BrowseItemIDs(t.Context(), "")
+	_, err := server.BrowseFlat(t.Context(), "")
 	if !errors.Is(err, context.DeadlineExceeded) ||
 		!strings.Contains(err.Error(), "request browse enumerator") ||
 		!state.released {
@@ -554,7 +554,7 @@ func newPingableEnumerator(t *testing.T) (*Server, *objectCleanupState, *lifecyc
 	t.Helper()
 	server, state := newObjectCleanupServer(t, "")
 	state.browsePointer = groupSetupReference(t, 0)
-	copy(state.browsePointer.Data[8:], enumStringIID.EncodeBinary())
+	copy(state.browsePointer.Data[8:], enumStringSyntaxUUID.EncodeBinary())
 	state.hasMatches = true
 	conn := server.conn.(*objectCleanupConnection)
 	conn.serverFlags = sorfNoPing
@@ -565,7 +565,7 @@ func TestRepeatedBrowseStartsFreshPingSets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		server, _, wire := newPingableEnumerator(t)
 		for range 2 {
-			if _, err := server.BrowseItemIDs(t.Context(), ""); err != nil {
+			if _, err := server.BrowseFlat(t.Context(), ""); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(time.Minute)
@@ -591,7 +591,7 @@ func TestBrowseCleanupSurvivesPingGateTimeout(t *testing.T) {
 		bind := conn.bind
 		unblock := make(chan struct{})
 		conn.bind = func(ctx context.Context, iid *uuid.UUID) (dcerpc.Conn, error) {
-			if iid.Equals(enumStringIID) {
+			if iid.Equals(enumStringSyntaxUUID) {
 				// Simulate another operation holding the gate past the cleanup deadline.
 				if err := p.acquire(ctx); err != nil {
 					return nil, err
@@ -603,7 +603,7 @@ func TestBrowseCleanupSurvivesPingGateTimeout(t *testing.T) {
 			}
 			return bind(ctx, iid)
 		}
-		_, err := server.BrowseItemIDs(t.Context(), "")
+		_, err := server.BrowseFlat(t.Context(), "")
 		changesBeforeRelease := len(wire.changes)
 		close(unblock)
 		if !errors.Is(err, context.DeadlineExceeded) || !state.released ||
@@ -629,7 +629,7 @@ func TestCanceledBrowseWithUnconfirmedPingRequiresReconnect(t *testing.T) {
 	defer cancel()
 	wire.afterAdd = cancel
 	wire.changeErr = context.Canceled
-	_, err := server.BrowseItemIDs(call, "")
+	_, err := server.BrowseFlat(call, "")
 	if !errors.Is(err, context.Canceled) || !state.released {
 		t.Fatalf("browse=%v released=%t", err, state.released)
 	}
@@ -645,7 +645,7 @@ func TestServerQueriesRejectForeignExporter(t *testing.T) {
 			state.queryOXID = 2
 			var err error
 			if op == "browse" {
-				_, err = server.BrowseItemIDs(t.Context(), "")
+				_, err = server.BrowseFlat(t.Context(), "")
 			} else {
 				_, err = server.ItemProperties(t.Context(), "Pump.Value")
 			}
